@@ -238,9 +238,10 @@ module EzLogsAgent
     def self.install_sign_out_actor
       return unless defined?(::Warden::Manager) && ::Warden::Manager.respond_to?(:before_logout)
 
-      # A successful sign-in (never a session fetch): the proof a sign-in route signed someone in.
-      ::Warden::Manager.after_authentication do |_user, _auth, _opts|
-        EzLogsAgent::Middleware::HttpRequest.note_signed_in
+      # Someone was signed in during this request: by a strategy (the password form) or by the app's own
+      # sign_in (after a two-factor code, an OmniAuth callback, a magic link). See HttpRequest.sign_in?.
+      ::Warden::Manager.after_set_user do |_user, auth, opts|
+        EzLogsAgent::Middleware::HttpRequest.note_set_user(auth, opts)
       end
       ::Warden::Manager.before_logout do |user, auth, opts|
         env = auth.respond_to?(:env) ? auth.env : nil

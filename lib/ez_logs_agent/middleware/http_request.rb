@@ -24,13 +24,43 @@ module EzLogsAgent
       # the app's actor hook then finds no one. Never raises; never changes the sign-out.
       SIGNED_OUT_KEY = :ezlogs_signed_out_user
 
-      # Warden's after_authentication (Railtie): a sign-in succeeded in this request (a strategy or the
-      # app's sign_in authenticated someone). Sent as source_data signed_in: true, the proof EZLogs needs
-      # to read a sign-in route as "Signed in" (Devise without trackable writes no row that proves it).
+      # Warden's after_set_user (Railtie): someone was signed in during this request (sign_in?). Sent as
+      # source_data signed_in: true, the proof EZLogs needs to read a request as "Signed in" (Devise
+      # without trackable writes no row that proves it).
       SIGNED_IN_KEY = :ezlogs_signed_in
+
+      # A sign-in, not a session read: never Warden's :fetch (every signed-in request), a stateless one
+      # (store: false, an API token checked on each call) or a remembered session resumed by its cookie
+      # (Devise's rememberable strategy). Devise's sign_in of the user already signed in sets nothing.
+      def self.sign_in?(auth, opts)
+        opts ||= {}
+        return false if opts[:event] == :fetch || opts[:store] == false
+
+        strategy = auth.winning_strategy if opts[:event] == :authentication && auth.respond_to?(:winning_strategy)
+        !(strategy.respond_to?(:key) && strategy.key.to_s == "rememberable")
+      rescue StandardError
+        false
+      end
 
       def self.note_signed_in
         RequestStore.store[SIGNED_IN_KEY] = true if EzLogsAgent::Correlation.current
+      rescue StandardError
+        nil
+      end
+
+      # Warden's after_set_user (Railtie). A session read (:fetch) that found someone means the request
+      # began signed in: a later sign_in in it is a switch into another account (an admin impersonating,
+      # an account switcher), never this person's sign-in.
+      SESSION_USER_KEY = :ezlogs_session_user
+
+      def self.note_set_user(auth, opts)
+        return unless EzLogsAgent::Correlation.current
+
+        if (opts || {})[:event] == :fetch
+          RequestStore.store[SESSION_USER_KEY] = true
+        elsif !RequestStore.store[SESSION_USER_KEY] && sign_in?(auth, opts)
+          note_signed_in
+        end
       rescue StandardError
         nil
       end
@@ -158,6 +188,22 @@ module EzLogsAgent
       def speculative?(env)
         %w[GET HEAD].include?(env["REQUEST_METHOD"]) &&
           [env["HTTP_SEC_PURPOSE"], env["HTTP_X_SEC_PURPOSE"], env["HTTP_PURPOSE"], env["HTTP_X_PURPOSE"]].any? { |v| v.to_s.match?(SPECULATIVE) }
+      end
+
+      # Never from a page the app excluded (that page is not captured), nor from a page the browser
+      # prerenders out of sight (its own requests would "prove" a page no one opened).
+      def same_site_referer(env)
+        referer = env["HTTP_REFERER"].to_s
+        return nil if referer.empty? || referer.length > 2048
+        return nil if [env["HTTP_SEC_PURPOSE"], env["HTTP_PURPOSE"]].any? { |v| v.to_s.match?(/prerender/i) }
+
+        uri = URI.parse(referer)
+        return nil unless uri.host && %w[http https].include?(uri.scheme) && uri.host.casecmp?(Rack::Request.new(env).host.to_s)
+
+        path = uri.path.to_s.empty? ? "/" : uri.path
+        path unless EzLogsAgent.configuration.all_excluded_paths.any? { |pattern| path_matches?(path, pattern) }
+      rescue StandardError
+        nil
       end
 
       # Determine if request should be captured
@@ -292,15 +338,21 @@ module EzLogsAgent
       # @param timestamp [Time] Request start time
       # @return [Hash, nil] Event hash or nil if build fails or should be skipped
       def build_event(env:, status:, duration_ms:, outcome:, error_message:, timestamp:)
-        # A page the browser loaded only in case it is opened (Turbo 8 prefetches a link on hover,
-        # browsers prerender): not a visit. Its writes, if it made any, are still recorded, and so is a
-        # sign-out Warden did during it (a prefetched GET /logout link signed the person out).
-        return nil if speculative?(env) && !(defined?(RequestStore) && RequestStore.store[SIGNED_OUT_KEY])
+        # A page the browser loaded in case it is opened (Turbo 8 prefetches a link on hover, browsers
+        # prefetch or prerender): sent as prefetch: true. When the person then clicks, Turbo shows this
+        # very response and asks the app nothing more, so this is the visit's only request; EZLogs keeps
+        # it as a visit only once the person's next request comes from that page (its referer). Only for
+        # someone signed in (the proof is per person). A sign-out Warden did during it (a prefetched
+        # GET /logout link) is no maybe: recorded as it is. Its writes, if any, are recorded either way.
+        prefetch = speculative?(env) && !(defined?(RequestStore) && RequestStore.store[SIGNED_OUT_KEY])
+        return nil if prefetch && EzLogsAgent::Actor.current.nil?
 
         source_data = extract_source_data(env, status)
 
         # Skip if source_data indicates this request should not be captured
         return nil if source_data == :skip
+
+        source_data[:prefetch] = true if prefetch
 
         EzLogsAgent::EventBuilder.build(
           source_type: "http_request",
@@ -341,14 +393,20 @@ module EzLogsAgent
         return :skip if graphql_data == :skip
 
         if graphql_data
+          graphql_data[:graphql_variables] = host_filtered(env, graphql_data[:graphql_variables]) if graphql_data[:graphql_variables]
           base_data.merge!(graphql_data)
         else
           # For non-GraphQL requests, capture request params
           # - GET requests: query string params
           # - POST/PATCH/PUT/DELETE: body params
           rest_params = extract_rest_params(env)
-          base_data[:request_params] = rest_params if rest_params
+          base_data[:request_params] = host_filtered(env, rest_params) if rest_params
         end
+
+        # The page of this app the request came from, as a path (never its query, never another site's):
+        # how EZLogs knows a prefetched page was opened (see build_event).
+        referer = same_site_referer(env)
+        base_data[:referer] = referer if referer
 
         base_data[:signed_in] = true if defined?(RequestStore) && RequestStore.store[SIGNED_IN_KEY]
         # Warden signed someone out on a sign-out route (note_signed_out_user): the proof a request
@@ -509,17 +567,13 @@ module EzLogsAgent
       # Extract body params from mutation requests (POST, PATCH, PUT, DELETE)
       #
       # Tries multiple sources in order:
-      # 1. Rails filtered_parameters (after controller processing)
-      # 2. Rack form hash (for form-encoded submissions)
-      # 3. JSON body parsing (for API requests)
+      # 1. Rack form hash (for form-encoded submissions)
+      # 2. JSON body parsing (for API requests)
+      # The app's own filter_parameters is applied after (host_filtered).
       #
       # @param env [Hash] Rack environment
       # @return [Hash, nil] Sanitized request params or nil
       def extract_body_params(env)
-        # Try Rails filtered_parameters first (best option - already filtered)
-        params = extract_rails_params(env)
-        return sanitize_rest_params(params) if params && !params.empty?
-
         # Try Rack's parsed form data (for form submissions)
         params = extract_rack_form_params(env)
         return sanitize_rest_params(params) if params && !params.empty?
@@ -531,27 +585,6 @@ module EzLogsAgent
         nil
       rescue => e
         log_error("extract_body_params failed: #{e.message}")
-        nil
-      end
-
-      # Extract params from Rails request if available
-      # @param env [Hash] Rack environment
-      # @return [Hash, nil]
-      def extract_rails_params(env)
-        # Rails stores filtered params after controller processing
-        request = env["action_dispatch.request"]
-        return nil unless request
-        return nil unless request.respond_to?(:filtered_parameters)
-
-        # Get filtered params (sensitive values already filtered by Rails)
-        params = request.filtered_parameters
-        return nil unless params.is_a?(Hash)
-
-        # Remove Rails internal params (controller, action, format)
-        params = params.except("controller", "action", "format", "authenticity_token")
-        params.empty? ? nil : params
-      rescue => e
-        log_error("extract_rails_params failed: #{e.message}")
         nil
       end
 
@@ -590,6 +623,28 @@ module EzLogsAgent
       rescue => e
         log_error("extract_json_body_params failed: #{e.message}")
         nil
+      end
+
+      # The app's own `filter_parameters` (Rails puts it in every request's env): whatever the app told
+      # Rails to hide from its logs (`:email`, `/\Acode\z/`, `:otp`, its own names) is hidden here too,
+      # as `[FILTERED]`, on top of the agent's own list. Without Rails, or with no filters, unchanged.
+      def host_filtered(env, params)
+        filters = env["action_dispatch.parameter_filter"]
+        return params unless params.is_a?(Hash) && filters.is_a?(Array) && filters.any?
+
+        parameter_filter_for(filters).filter(params)
+      rescue LoadError, StandardError => e
+        log_error("host_filtered failed: #{e.message}")
+        nil # never send params the app's filter could not be applied to
+      end
+
+      # One compiled filter per filter list (Rails hands every request the same array).
+      def parameter_filter_for(filters)
+        cached = @parameter_filter
+        return cached[1] if cached && cached[0].equal?(filters)
+
+        require "active_support/parameter_filter" unless defined?(ActiveSupport::ParameterFilter)
+        ActiveSupport::ParameterFilter.new(filters).tap { |f| @parameter_filter = [filters, f] }
       end
 
       # Sanitize REST params (reuses GraphQL sanitization logic)
@@ -1022,6 +1077,7 @@ module EzLogsAgent
       def clear_actor
         RequestStore.store.delete(SIGNED_OUT_KEY) if defined?(RequestStore)
         RequestStore.store.delete(SIGNED_IN_KEY) if defined?(RequestStore)
+        RequestStore.store.delete(SESSION_USER_KEY) if defined?(RequestStore)
         EzLogsAgent::Actor.clear
       rescue => e
         log_error("clear_actor failed: #{e.message}")

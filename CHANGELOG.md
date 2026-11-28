@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.27] — 2026-11-28
+
+### Security
+- **What your app hides from its logs is hidden here too.** Request params and GraphQL variables now go through your app's own `filter_parameters` (Rails' `config/initializers/filter_parameter_logging.rb`), on top of the agent's own list: a two-factor `code`, `:email`, `:otp`, or any name you added is sent as `[FILTERED]`. Before, the agent's attempt to read Rails' filtered params never ran (it looked for a request object Rails does not keep in the env), so only the agent's own list applied. What this costs, on purpose: when your app filters `:email` (the Rails 7+ default), a refused sign-in no longer names the email that was typed.
+
+### Fixed
+- **Pages opened from a prefetch are recorded.** Turbo 8 prefetches a link when the pointer rests on it, and on the click it shows that very response without asking your app again: the prefetch was the visit's only request, so most page visits in a Turbo app were missing. A prefetch is now sent with `prefetch: true` (only for someone signed in), and every request with `referer`, the path of the page of your app it came from (never its query, never another site's). EZLogs shows a prefetched page as visited only once the person's next request comes from it; a link only hovered is never shown. Optional fields; nothing to configure.
+- **A sign-in done by your app's own `sign_in` is recorded.** `signed_in: true` now also marks a request in which your app called Devise's `sign_in` (after a two-factor code, an OmniAuth callback, a magic link), so EZLogs reads "Signed in" instead of "Updated 1 user". A session read, a stateless sign-in (an API token, `store: false`) and a remembered session resumed by its cookie (Devise rememberable) are never a sign-in.
+
 ## [0.2.26] — 2026-11-27
 
 ### Changed
