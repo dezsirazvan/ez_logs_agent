@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.28] — 2026-11-28
+
+### Fixed
+- **An increment in a bulk update is never read as the value set.** For `update_counters` / `increment_counter` (`SET "count" = COALESCE("count", 0) + $1`) the agent sent the bind (`1`) as if the column had been set to it, and a second bind in the same expression shifted every later column's and the WHERE's values. An expression around binds now keeps its shape and skips its binds; only a bare `$1` takes a bind's value.
+
 ## [0.2.27] — 2026-11-28
 
 ### Security

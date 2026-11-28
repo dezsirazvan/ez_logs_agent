@@ -223,7 +223,7 @@ module EzLogsAgent
         col = m[2] || m[1]
         rhs = m[3].strip
         pairs << [col, rhs]
-        bind_count += 1 if rhs.match?(PLACEHOLDER)
+        bind_count += rhs.scan(PLACEHOLDER).size
       end
 
       [pairs, bind_count]
@@ -235,9 +235,14 @@ module EzLogsAgent
     def zip_set_values(set_pairs, set_binds, literals = [])
       bind_idx = 0
       set_pairs.each_with_object({}) do |(col, rhs), acc|
-        if rhs.match?(PLACEHOLDER)
+        if rhs.match?(/\A#{PLACEHOLDER.source}\z/)
           acc[col] = set_binds[bind_idx]
           bind_idx += 1
+        elsif rhs.match?(PLACEHOLDER)
+          # An expression around binds (`COALESCE("count", 0) + $1`, an increment): never the bind's
+          # value. Its shape stays (no value of its own), and its binds are skipped for the next column.
+          acc[col] = rhs
+          bind_idx += rhs.scan(PLACEHOLDER).size
         else
           # A literal is a change like a bind (masked by column downstream): its text, unquoted.
           token = rhs.match(/\A#{LITERAL_TOKEN.source}\z/)
