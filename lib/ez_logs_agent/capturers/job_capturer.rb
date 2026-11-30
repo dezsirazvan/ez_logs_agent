@@ -113,6 +113,11 @@ module EzLogsAgent
           rescue StandardError
             nil # never stop the job over this
           end
+          previous_run = begin
+            EzLogsAgent::Correlation.job_run
+          rescue StandardError
+            nil # never stop the job over this
+          end
 
           # Skip capture if disabled
           return yield unless EzLogsAgent.configuration.capture_jobs
@@ -133,6 +138,7 @@ module EzLogsAgent
           correlation_id = (enqueued_by if enqueued_by && EzLogsAgent::Correlation.recent_for_job?(enqueued_by)) ||
                            EzLogsAgent::Correlation.generate
           EzLogsAgent::Correlation.current = correlation_id
+          EzLogsAgent::Correlation.job_run = SecureRandom.hex(8) # this run's own, its calls carry it
 
           # Measure execution time
           start_time = Time.now
@@ -150,6 +156,7 @@ module EzLogsAgent
         ensure
           # Put the caller's correlation back (none in a worker process: cleared, as before)
           begin
+            EzLogsAgent::Correlation.job_run = previous_run
             if previous_correlation
               EzLogsAgent::Correlation.current = previous_correlation
             else
@@ -228,6 +235,7 @@ module EzLogsAgent
         def extract_job_data(worker, job, queue)
           {
             job_class: resolve_job_class(worker, job),
+            run_id: EzLogsAgent::Correlation.job_run,
             job_id: job["jid"],
             queue: queue,
             retry_count: retry_number(job),

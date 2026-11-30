@@ -129,6 +129,11 @@ module EzLogsAgent
           rescue StandardError
             nil # never stop the job over this
           end
+          previous_run = begin
+            EzLogsAgent::Correlation.job_run
+          rescue StandardError
+            nil # never stop the job over this
+          end
 
           # Memoized at install time for hot-path perf. If we haven't
           # installed yet (specs that test capture_execution directly),
@@ -160,6 +165,7 @@ module EzLogsAgent
           enqueued_by = nil if enqueued_by && !EzLogsAgent::Correlation.recent_for_job?(enqueued_by)
           correlation_id = enqueued_by || inherited || EzLogsAgent::Correlation.generate
           EzLogsAgent::Correlation.current = correlation_id
+          EzLogsAgent::Correlation.job_run = SecureRandom.hex(8) # this run's own, its calls carry it
 
           start_time = Time.now
           result = EzLogsAgent::Command.in_job { block.call }
@@ -175,6 +181,7 @@ module EzLogsAgent
           # Restore previous correlation instead of unconditionally clearing.
           # This is critical for inline jobs that run in the same thread as the caller.
           begin
+            EzLogsAgent::Correlation.job_run = previous_run
             if previous_correlation
               EzLogsAgent::Correlation.current = previous_correlation
             else
@@ -313,6 +320,7 @@ module EzLogsAgent
         def extract_job_data(job)
           {
             job_class: job.class.name,
+            run_id: EzLogsAgent::Correlation.job_run,
             queue: job.queue_name,
             arguments: extract_arguments(job),
             # Which run of which job: two jobs of one class in an action stay two (a failure is never

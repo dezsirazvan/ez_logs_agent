@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.30] — 2026-11-30
+
+### Added
+- **An outside call says which job run made it.** Each run of a job (Sidekiq, ActiveJob) gets a random id (`run_id`, 16 hex characters, no meaning). It is sent on that run's job event and on every outside call and email made inside it, so EZLogs shows each call under the job that made it: "ran 'Sync telco' · fetch subscriptions: read data from tele2.se 3 times". The link comes from the run itself, not from timing, so two runs at the same moment stay apart. A call made by the request itself carries none.
+- **A call to a private host says what it is, never its name.** The host of a call to `localhost:4318`, `10.0.3.7`, `billing` or `jsmith.local` was never sent, and the call read "a service". It is still never sent. The call now carries `host_kind: "internal"` and the port, and reads "an internal service". A call to a public IP address carries `host_kind: "address"`, with no port. Optional fields; nothing to configure.
+
+## [0.2.29] — 2026-11-29
+
+### Security
+- **A generated token handed to a job by position is masked.** Keys decide what is secret, and a positional argument has none: Chatwoot's broadcast job takes its users' pub/sub tokens (`"Qw3rTy7UioP9aSdF2gHjK4lZ"`, enough to follow their live events) as a plain list. A string of 16+ characters of a token alphabet (`A-Za-z0-9_-`) with a lowercase letter, an uppercase letter and a digit becomes `[FILTERED]`, at any depth of a job's arguments, except under an id key (`id`, `*_id`, `*Id`, `*_ids`). GlobalIDs, times, event names, UUIDs, hex ids and numbers never match. Same rule in ezlogs-nextjs 0.4.24 and at the server's ingest (shared vectors `job_tokens`).
+
+### Fixed
+- **The install generator's help link works:** it pointed at docs.ezlogs.io, which does not exist; it now points at the README.
+- **The app's own telemetry exports are no longer steps.** OpenTelemetry (OTLP `POST /v1/traces`, `/v1/metrics`, `/v1/logs`), Sentry (`/api/<project>/envelope/`, `/store/`) and Datadog trace agent (`/v0.N/traces`) exports made from inside a request were recorded as outside calls; with no collector running they read as a failed call on every request. They are left out by their path when sent (POST or PUT; a GET of a vendor's `/v1/logs` stays a step); the app's own calls are unchanged.
+
 ## [0.2.28] — 2026-11-28
 
 ### Fixed

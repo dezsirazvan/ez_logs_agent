@@ -85,7 +85,7 @@ module EzLogsAgent
         say "=" * 70, :cyan
         say "\n"
 
-        say "Need help? Check the README or visit https://docs.ezlogs.io", :cyan
+        say "Need help? See https://github.com/dezsirazvan/ez_logs_agent#readme", :cyan
         say "\n"
       end
     end

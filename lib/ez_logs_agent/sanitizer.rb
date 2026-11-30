@@ -59,6 +59,13 @@ module EzLogsAgent
     # letter and a digit, never a file name with a "." (webhook and reset tokens; some random ids too), or a Telegram bot token.
     TOKEN_SEGMENT = /\A(?:bot\d+:[A-Za-z0-9_-]+|(?=[^a-z]*+[a-z])(?=[^A-Z]*+[A-Z])(?=\D*+\d)(?![^.]*+\.).{16,})\z/m
     SEGMENT_SPLIT = %r{(/|%2F)}i
+    # A generated token handed to a job by position (a pub/sub or stream token, a reset or invite
+    # token): 16+ characters of a token alphabet with a lowercase letter, an uppercase letter and a
+    # digit. No name says what it is, so its shape does. GlobalIDs, times, event names, UUIDs and
+    # numbers never match. Same rule in ezlogs-nextjs and the server's SensitiveFieldRedactor.
+    # A key naming an id ("id", "user_id", "userId", "order_ids"): its value is a record's id.
+    ID_KEY = /(?:\A|_)ids?\z|[a-z0-9]Ids?\z/
+    GENERATED_TOKEN = /\A(?=[^a-z]*+[a-z])(?=[^A-Z]*+[A-Z])(?=\D*+\d)[A-Za-z0-9_-]{16,}\z/
     SECRET_START = "(?<![A-Za-z0-9])"
     SECRET_TEXT_PATTERNS = [
       # A private key: its body ends at the next "-----" (the END line), or at the end of the text.
@@ -217,7 +224,18 @@ module EzLogsAgent
         # Top-level array uses the same array-rules so giant arg lists
         # truncate to a preview-with-count rather than ship verbatim.
         # Phones and IPs passed by position (an SMS job's "+40 721 000 333"): no name says what they are.
-        EzLogsAgent::PersonalFields.mask_text_deep(sanitize_array_value(mask_secret_call_args(args), 0))
+        mask_generated_tokens(EzLogsAgent::PersonalFields.mask_text_deep(sanitize_array_value(mask_secret_call_args(args), 0)))
+      end
+
+      # Every string in a job's arguments that is a GENERATED_TOKEN, at any depth, except a value
+      # under an id key (ID_KEY): a Clerk "user_2NNE…" or Stripe "cus_…" id says which record a job ran on.
+      def mask_generated_tokens(value, key = nil)
+        case value
+        when Hash then value.to_h { |k, v| [k, mask_generated_tokens(v, k)] }
+        when Array then value.map { |v| mask_generated_tokens(v, key) }
+        when String then value.match?(GENERATED_TOKEN) && !key.to_s.match?(ID_KEY) ? MASK : value
+        else value
+        end
       end
 
       # Check whether a key matches a sensitive pattern. Public so the

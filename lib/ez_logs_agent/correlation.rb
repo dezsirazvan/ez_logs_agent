@@ -96,6 +96,19 @@ module EzLogsAgent
       RequestStore.store[EXCLUDED_KEY] == true
     end
 
+    JOB_RUN_KEY = :ez_logs_job_run
+
+    # The random id of the job run this code executes in (nil outside a job), sent on the run's job
+    # event and on each outside call made inside it, so the server says a call under the run and step
+    # that made it: the same execution, never time (two runs at once stay apart).
+    def self.job_run
+      RequestStore.store[JOB_RUN_KEY]
+    end
+
+    def self.job_run=(value)
+      value.nil? ? RequestStore.store.delete(JOB_RUN_KEY) : RequestStore.store[JOB_RUN_KEY] = value
+    end
+
     # Clear the current correlation ID
     #
     # @return [void]

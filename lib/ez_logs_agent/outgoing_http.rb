@@ -75,7 +75,7 @@ module EzLogsAgent
             EzLogsAgent::OutboundCapture.record_http(
               capture[0], capture[1], address, req.method, req.path,
               error ? 0 : (response&.code || capture[3]).to_i, error,
-              finished_at: capture[2]
+              finished_at: capture[2], port: port
             )
           rescue StandardError
             nil
@@ -111,7 +111,7 @@ module EzLogsAgent
         if capture
           begin
             EzLogsAgent::OutboundCapture.record_http(capture[0], capture[1], req.uri.host, req.verb, req.uri.path,
-                                                     error ? 0 : response&.code.to_i, error)
+                                                     error ? 0 : response&.code.to_i, error, port: req.uri.port)
           rescue StandardError
             nil
           end
@@ -130,7 +130,7 @@ module EzLogsAgent
             seconds = response.respond_to?(:total_time) ? response.total_time.to_f : 0.0
             started = EzLogsAgent::OutboundCapture.clock - seconds
             method = (options[:method] || :get).to_s
-            EzLogsAgent::OutboundCapture.record_http(correlation, started, uri.host, method, uri.path, response.code.to_i)
+            EzLogsAgent::OutboundCapture.record_http(correlation, started, uri.host, method, uri.path, response.code.to_i, port: uri.port)
           end
         rescue StandardError
           nil # never disturb the call
@@ -175,7 +175,8 @@ module EzLogsAgent
         capture = datum.delete(:ezlogs_capture)
         return unless capture
 
-        EzLogsAgent::OutboundCapture.record_http(capture[0], capture[1], datum[:host], datum[:method], datum[:path], status, error)
+        EzLogsAgent::OutboundCapture.record_http(capture[0], capture[1], datum[:host], datum[:method], datum[:path], status, error,
+                                                 port: datum[:port])
       rescue StandardError
         nil
       end

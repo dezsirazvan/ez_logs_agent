@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "set" # Ruby 3.1 doesn't autoload it
+require "ipaddr"
 
 module EzLogsAgent
   # Records the calls the app makes to outside services (an HTTP request to Stripe, an email sent
@@ -59,7 +60,8 @@ module EzLogsAgent
     READS = %w[GET HEAD].freeze
 
     # One measured call, waiting in the buffer. Answers the buffer's questions like an event hash.
-    Pending = Struct.new(:correlation_id, :at, :duration_ms, :kind, :host, :method, :path, :status, :error_class, :mailer) do
+    Pending = Struct.new(:correlation_id, :at, :duration_ms, :kind, :host, :method, :path, :status, :error_class, :mailer,
+                         :port, :run_id) do
       def [](key)
         case key.to_s
         when "correlation_id" then correlation_id
@@ -106,11 +108,27 @@ module EzLogsAgent
 
       # Called once the call returned or raised; never raises.
       # finished_at: when the response headers arrived (a streamed body is read after), else now.
-      def record_http(correlation_id, started, host, method, path, status, error = nil, finished_at: nil)
+      # The app's own telemetry is not its work: an OpenTelemetry exporter (OTLP/HTTP `…/v1/traces`,
+      # `/v1/metrics`, `/v1/logs`), Sentry's envelopes (`/api/<project>/envelope/`) and Datadog's
+      # trace agent (`/v0.4/traces`). Their batch flushes run inside whatever action was running, so
+      # they would read as its steps, and as its failure when no collector answers. By protocol path,
+      # any host, sent only (every one of these protocols posts or puts; a GET of a vendor's `/v1/logs` stays a
+      # step), identical to ezlogs-nextjs's isTelemetryExport.
+      TELEMETRY_EXPORT_PATH = %r{(?:\A|/)v1/(?:traces|metrics|logs)/?\z|\A/api/\d+/(?:envelope|store)/?\z|\A/v0\.\d+/traces/?\z}
+
+      def telemetry_export?(method, path)
+        %w[POST PUT].include?(method.to_s.upcase) && path.to_s.scrub("?").split(/[?#]/, 2).first.to_s.match?(TELEMETRY_EXPORT_PATH)
+      end
+
+      # The job run it is made in (Correlation.job_run) is read here, on the app's thread, which the
+      # call (synchronous) ran on.
+      def record_http(correlation_id, started, host, method, path, status, error = nil, finished_at: nil, port: nil)
         return unless correlation_id && started
+        return if telemetry_export?(method, path)
 
         Buffer.push(Pending.new(correlation_id, Time.now.utc, (((finished_at || clock) - started) * 1000).round, "http",
-                                host.to_s, method.to_s.upcase, path.to_s, status.to_i, error&.class&.name, nil))
+                                host.to_s, method.to_s.upcase, path.to_s, status.to_i, error&.class&.name, nil,
+                                port, EzLogsAgent::Correlation.job_run))
       rescue StandardError
         nil
       end
@@ -119,7 +137,7 @@ module EzLogsAgent
         return unless correlation_id && started
 
         Buffer.push(Pending.new(correlation_id, Time.now.utc, ((clock - started) * 1000).round, "email",
-                                host.to_s, nil, nil, nil, error&.class&.name, mailer.to_s))
+                                host.to_s, nil, nil, nil, error&.class&.name, mailer.to_s, nil, EzLogsAgent::Correlation.job_run))
       rescue StandardError
         nil
       end
@@ -131,6 +149,12 @@ module EzLogsAgent
         data = { kind: pending.kind }
         domain = domain_of(pending.host)
         data[:host] = domain unless domain.empty?
+        # A host never sent: only what it is, and an internal one's port ("an internal service, :4318").
+        if domain.empty? && (kind = host_kind(pending.host))
+          data[:host_kind] = kind
+          data[:port] = pending.port.to_i if kind == "internal" && pending.port.to_i.between?(1, 65_535)
+        end
+        data[:run_id] = pending.run_id if pending.run_id
         if pending.kind == "email"
           data[:mailer] = pending.mailer unless pending.mailer.to_s.empty?
         else
@@ -191,6 +215,27 @@ module EzLogsAgent
         return "" if labels.size < 2 || PRIVATE_SUFFIXES.include?(labels.last)
         keep = labels.size > 2 && labels[-1].size == 2 && SECOND_LEVEL.include?(labels[-2]) ? 3 : 2
         labels.last(keep).join(".")
+      end
+
+      # SHARED_CGNAT: carrier-grade NAT (100.64/10), inside a provider's network like a private range.
+      SHARED_CGNAT = IPAddr.new("100.64.0.0/10")
+
+      # What a host that is never sent is: "internal" (a private or loopback address, a one-label name
+      # such as a container's, a private suffix such as .local), "address" (a public address), nil when
+      # it is no host at all. Identical in ezlogs-nextjs (hostKind).
+      def host_kind(host)
+        full = host.to_s.downcase
+        return nil unless full.length <= 260 && full.match?(HOST)
+
+        name = full.sub(/:\d+\z/, "")
+        if name.match?(/\A\d{1,3}(\.\d{1,3}){3}\z/)
+          ip = IPAddr.new(name)
+          return ip.private? || ip.loopback? || ip.link_local? || SHARED_CGNAT.include?(ip) ? "internal" : "address"
+        end
+        labels = name.split(".")
+        labels.size < 2 || PRIVATE_SUFFIXES.include?(labels.last) ? "internal" : nil
+      rescue IPAddr::Error
+        nil
       end
 
       def failed?(pending)
