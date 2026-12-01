@@ -125,10 +125,10 @@ EzLogsAgent.configure do |config|
   # The hook receives (env, controller) and should return:
   #   { id: String, label: String } or nil if actor cannot be determined
   #
-  # Example for Devise:
+  # Example for Devise or Clearance (current_user) and Rails 8's authentication generator (Current.user):
   # config.actor_from_request = ->(env, controller) {
-  #   return nil unless controller.respond_to?(:current_user)
-  #   user = controller.current_user
+  #   user = controller.send(:current_user) if controller.respond_to?(:current_user, true)
+  #   user ||= Current.user if defined?(Current) && Current.respond_to?(:user)
   #   # Only a signed-in, saved user: a guest object (id 0, never saved) is no one.
   #   return nil if user.nil? || (user.respond_to?(:persisted?) && !user.persisted?)
   #

@@ -182,6 +182,15 @@ module EzLogsAgent
 
       private
 
+      PWA_CONTROLLER = "Rails::PwaController"
+
+      def browser_plumbing?(env)
+        controller = env["action_controller.instance"]
+        !controller.nil? && controller.class.name == PWA_CONTROLLER
+      rescue StandardError
+        false
+      end
+
       # A prefetch or prerender: Turbo sends X-Sec-Purpose (a page's fetch can't set Sec-Purpose),
       # browsers Sec-Purpose or Purpose. Only reads: a write is never speculative.
       SPECULATIVE = /prefetch|prerender/i
@@ -305,6 +314,9 @@ module EzLogsAgent
       # @param graphql_response_errors [String, nil] GraphQL errors from response body
       # @return [void]
       def capture_event(env, start_time, status, exception, graphql_response_errors = nil)
+        # The browser fetching the app's web manifest or service worker (Rails' PWA routes): no one's action.
+        return if browser_plumbing?(env)
+
         duration_ms = current_time_ms - start_time
         outcome, error_message = determine_outcome(status, exception, graphql_response_errors)
         outcome, error_message = refused_form(env, status, outcome, error_message)
@@ -657,8 +669,9 @@ module EzLogsAgent
         params = params.except("controller", "action", "format", "authenticity_token")
         return nil if params.empty?
 
+        # A generated token sent under a plain name ("invitation" => "779b08…") is a secret all the same.
         params.each_with_object({}) do |(key, value), result|
-          result[key] = sanitize_variable_value(key, value)
+          result[key] = EzLogsAgent::Sanitizer.mask_generated_tokens(sanitize_variable_value(key, value), key)
         end
       rescue => e
         log_error("sanitize_rest_params failed: #{e.message}")
@@ -982,7 +995,7 @@ module EzLogsAgent
         return nil if variables.empty?
 
         variables.each_with_object({}) do |(key, value), result|
-          result[key] = EzLogsAgent::Sanitizer.sanitize_value(key, value)
+          result[key] = EzLogsAgent::Sanitizer.mask_generated_tokens(EzLogsAgent::Sanitizer.sanitize_value(key, value), key)
         end
       rescue => e
         log_error("sanitize_graphql_variables failed: #{e.message}")

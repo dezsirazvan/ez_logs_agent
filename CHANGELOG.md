@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.31] — 2026-12-01
+
+### Security
+- **A generated token sent under a plain name is hidden.** An invitation link's token posted as `invitation` (`"779b08a5…"`, 64 hex digits) was sent as is: only names that say "token" were hidden, and the shape rule saw only mixed-case tokens. Request params and GraphQL variables now hide any value shaped like a generated token (16+ characters with lower case, upper case and a digit, or 32+ hex digits), whatever its name. A value under an id key (`invitation_id`, `userId`) and a positional argument (`arg0`) stay, as the server and ezlogs-nextjs keep them.
+
+### Added
+- **A sign-in that writes a session row reads "Signed in".** Rails 8's authentication generator, and any app that keeps one row per sign-in, signs people in by creating a row of its `sessions` table, which the agent never sends (it holds the session's token, IP and browser). The request is now marked `signed_in`, as a Devise sign-in already is; nothing from the row is sent. The session store's own rows (no `user_id`) do not count.
+
+### Changed
+- **The browser's own PWA requests are left out.** Rails' PWA routes (`/manifest`, `/service-worker`, served by `Rails::PwaController`) are fetched by the browser on every page; each showed as "Viewed manifest". A route of the app's own named `/manifest` is still recorded.
+- **The generated initializer's "who did it" example reads `Current.user` too** (Rails 8's authentication generator), beside `current_user` (Devise, Clearance).
+
 ## [0.2.30] — 2026-11-30
 
 ### Added

@@ -135,6 +135,7 @@ module EzLogsAgent
         def handle_create(model)
           return unless capture_enabled?
 
+          note_session_sign_in(model)
           context = extract_initial_attributes(model) || {}
           context[:display_name] = resolve_display_name(model)
           capture_event(model, "create", context: context.presence)
@@ -228,6 +229,22 @@ module EzLogsAgent
         # @return [Boolean]
         def capture_enabled?
           @capture_enabled
+        end
+
+        # A new row of the (excluded) sessions table that belongs to a user: an app's own sign-in (Rails 8's
+        # authentication generator, any session-per-row login) signed someone in during this request. Only
+        # that fact is sent (the request's signed_in, as for Devise); the row stays out: it holds the session's
+        # token, IP and browser. The session store's own rows (session_id, data) have no user_id.
+        SESSION_TABLES = %w[sessions session].freeze
+
+        def note_session_sign_in(model)
+          table = model.class.respond_to?(:table_name) ? model.class.table_name : nil
+          return unless SESSION_TABLES.include?(table) && @excluded_tables.include?(table)
+          return unless model.has_attribute?(:user_id) && !model.user_id.nil?
+
+          EzLogsAgent::Middleware::HttpRequest.note_signed_in
+        rescue StandardError
+          nil
         end
 
         # Checks if the model's table is in the excluded_tables list.

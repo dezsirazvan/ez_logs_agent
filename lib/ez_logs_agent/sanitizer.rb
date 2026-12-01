@@ -66,6 +66,10 @@ module EzLogsAgent
     # A key naming an id ("id", "user_id", "userId", "order_ids"): its value is a record's id.
     ID_KEY = /(?:\A|_)ids?\z|[a-z0-9]Ids?\z/
     GENERATED_TOKEN = /\A(?=[^a-z]*+[a-z])(?=[^A-Z]*+[A-Z])(?=\D*+\d)[A-Za-z0-9_-]{16,}\z/
+    # A hex secret (an invitation or reset token, 32+ hex digits) has no upper case for GENERATED_TOKEN to see.
+    HEX_TOKEN = /\A(?=\D*+\d)\h{32,}\z/
+    # A positional argument named by its place ("arg0"): an id-shaped value stays, as the server and ezlogs-nextjs keep it.
+    POSITIONAL_ARG = /\Aarg\d+\z/
     SECRET_START = "(?<![A-Za-z0-9])"
     SECRET_TEXT_PATTERNS = [
       # A private key: its body ends at the next "-----" (the END line), or at the end of the text.
@@ -233,7 +237,7 @@ module EzLogsAgent
         case value
         when Hash then value.to_h { |k, v| [k, mask_generated_tokens(v, k)] }
         when Array then value.map { |v| mask_generated_tokens(v, key) }
-        when String then value.match?(GENERATED_TOKEN) && !key.to_s.match?(ID_KEY) ? MASK : value
+        when String then (value.match?(GENERATED_TOKEN) || value.match?(HEX_TOKEN)) && !key.to_s.match?(ID_KEY) && !key.to_s.match?(POSITIONAL_ARG) ? MASK : value
         else value
         end
       end

@@ -591,6 +591,17 @@ config.actor_from_request = ->(env, controller) {
 }
 ```
 
+**With Rails 8's authentication generator (`Current.user`):**
+```ruby
+config.actor_from_request = ->(env, controller) {
+  user = Current.user
+  return nil if user.nil?
+
+  { id: user.id.to_s, label: user.email_address }
+}
+```
+A sign-in through it (a new row of `sessions`) reads "Signed in" without any setup: the agent notes the new session row and never sends it.
+
 **With Clearance:**
 ```ruby
 config.actor_from_request = ->(env, controller) {
