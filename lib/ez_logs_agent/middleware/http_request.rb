@@ -520,7 +520,8 @@ module EzLogsAgent
         {
           graphql_operation: operation_name || "anonymous",
           graphql_type: operation_type,
-          graphql_variables: variables
+          graphql_variables: variables,
+          graphql_field: EzLogsAgent::GraphqlRootField.of(query_string, parsed["operationName"])
         }.compact
       rescue JSON::ParserError => e
         log_error("extract_graphql_metadata JSON parse failed: #{e.message}")

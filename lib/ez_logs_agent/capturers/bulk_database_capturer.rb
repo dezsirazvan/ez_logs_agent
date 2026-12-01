@@ -411,7 +411,7 @@ module EzLogsAgent
 
           if (template = parse_result[:where_template])
             base[:where_template] = template
-            base[:where_binds] = mask_where_binds(parse_result[:where_binds], model_class)
+            base[:where_binds] = mask_where_binds(parse_result[:where_binds], model_class, own_table_only?(template, model_class))
           end
 
           if (columns = parse_result[:columns])
@@ -435,16 +435,43 @@ module EzLogsAgent
               elsif ::EzLogsAgent::PersonalFields.personal_column?(col, model_class.name)
                 ::EzLogsAgent::PersonalFields.mask_value(value) # "set the phone", never the number
               else
-                ::EzLogsAgent::PersonalFields.mask_nested(format_value_for_json(value))
+                ::EzLogsAgent::PersonalFields.mask_nested(format_value_for_json(enum_name(model_class, col, value)))
               end
           end
+        end
+
+        # A bulk statement carries an enum's stored value (`update_all(status: :closed)` sends 3); the
+        # model's own enum names it, as a saved record's change already reads ("closed", never 3).
+        def enum_name(model_class, column, value)
+          mapping = model_class.defined_enums[column.to_s] if column && model_class.respond_to?(:defined_enums)
+          return value unless mapping.is_a?(Hash)
+
+          mapping.key(value) || mapping.find { |_name, stored| stored.to_s == value.to_s }&.first || value
+        rescue StandardError
+          value
         end
 
         # Walks the array of {column:, value:} bind entries from the WHERE
         # parser, same masking rules as mask_set_hash. Binds whose column
         # is nil (the parser couldn't attribute them) ride through with
         # the formatted value — display falls back to template substitution.
-        def mask_where_binds(binds, model_class)
+        # A filter that names only the model's own table ("tickets"."status" = $1): its binds are that model's
+        # columns. A join or subquery on another table may bind a column of the same name there.
+        # A qualifier however it is quoted ("t".c, t.c, `t`.`c`); a subquery or join (SELECT, JOIN, FROM) never counts
+        # as the model's own: refusing only sends the stored value as it is.
+        QUALIFIER = /(?:[`"]([^`"]+)[`"]|\b([A-Za-z_]\w*))\s*\.\s*[`"]?[A-Za-z_]/.freeze
+        OTHER_QUERY = /\b(?:SELECT|JOIN|FROM)\b/i.freeze
+
+        def own_table_only?(template, model_class)
+          text = template.to_s
+          return false if text.match?(OTHER_QUERY)
+
+          (text.scan(QUALIFIER).map { |quoted, bare| quoted || bare }.uniq - [model_class.table_name.to_s]).empty?
+        rescue StandardError
+          false
+        end
+
+        def mask_where_binds(binds, model_class, enum_names = false)
           (binds || []).map do |bind|
             col = bind[:column]
             value = bind[:value]
@@ -455,7 +482,7 @@ module EzLogsAgent
               elsif col && ::EzLogsAgent::PersonalFields.personal_column?(col, model_class.name)
                 ::EzLogsAgent::PersonalFields.mask_value(value)
               else
-                format_value_for_json(value)
+                format_value_for_json(enum_names ? enum_name(model_class, col, value) : value)
               end
 
             { column: col, value: masked_value }

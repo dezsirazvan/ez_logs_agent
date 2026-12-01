@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.32] — 2026-12-01
+
+### Fixed
+- **A bulk update of an enum says the enum's name, not its number.** `update_all(status: :closed)` and `where(status: :open)` reach the database as the enum's stored value, so the event said `"status" => 3` and the activity read "Marked 2 tickets as 3". The model's own enum (`defined_enums`) now names the value ("closed", "open") in a bulk statement's SET, and in its WHERE when the filter names no other table (a join or subquery may bind another table's column of the same name), as a saved record's change already reads. A value the enum does not know, a string-backed enum and a column without an enum are sent unchanged.
+
+### Added
+- **The GraphQL field an operation calls (`graphql_field`).** Beside the operation name the client chose (`AssignToMe`), the one root field of the selected operation (`assignTicket`): the API's own name for what was done. Sent only when the operation is the only or the named one and calls exactly one field; aliases name the field they stand for, `__typename` is not one. Same rule and shared test vectors as ezlogs-nextjs 0.4.28. Optional field; nothing to configure.
+
 ## [0.2.31] — 2026-12-01
 
 ### Security
