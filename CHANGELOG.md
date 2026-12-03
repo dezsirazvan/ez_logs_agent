@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.33] — 2026-12-03
+
+### Changed
+- **The startup line shows a server key the way it shows any EZLogs key.** New installs use a server key (`ezlsrv_…`): it can only send to EZLogs, never read. The line now reads `capturing → app.ezlogs.io (key ezlsrv_abcdefgh…)`, the key's kind prefix and its first 8 characters, as for an `ezl_` key; before, a server key showed no hint. Nothing else changes; any key keeps working.
+
 ## [0.2.32] — 2026-12-01
 
 ### Fixed

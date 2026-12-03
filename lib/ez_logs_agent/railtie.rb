@@ -397,8 +397,9 @@ module EzLogsAgent
 
     # One line per process at the default log level, so "is it on?" is
     # answerable from the logs: where events go and which key, shown the
-    # way the dashboard's Install & keys page shows it (`ezl_` + first 8
-    # characters). Other token shapes get no hint. Silent in the test env.
+    # way the dashboard's Install & keys page shows it (the key's kind prefix,
+    # `ezl_` or `ezlsrv_`, + first 8 characters). Other token shapes get no
+    # hint. Silent in the test env.
     #
     # @param capturing [Boolean] result of validate_configuration
     # @return [void]
@@ -412,7 +413,8 @@ module EzLogsAgent
         uri = URI.parse(config.server_url.to_s)
         host = uri.port == uri.default_port ? uri.host : "#{uri.host}:#{uri.port}"
         token = config.project_token.to_s
-        project = token.start_with?("ezl_") && token.length >= 24 ? " (key #{token[0, 12]}…)" : ""
+        prefix = token[/\Aezl[a-z]{0,6}_/]
+        project = prefix && token.length >= prefix.length + 20 ? " (key #{token[0, prefix.length + 8]}…)" : ""
         EzLogsAgent::Logger.notice("capturing → #{host}#{project}")
       else
         missing = [

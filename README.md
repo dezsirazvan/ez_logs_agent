@@ -91,7 +91,7 @@ This creates `config/initializers/ez_logs_agent.rb` with all available configura
 
 ### 1. Get Your API Key
 
-Sign up for EZLogs at [app.ezlogs.io](https://app.ezlogs.io) and create an API key from your dashboard settings.
+Sign up for EZLogs at [app.ezlogs.io](https://app.ezlogs.io) and create your app's server key: Install & keys, Rails tab, Create server key. It can only send; keep it in the environment.
 
 ### 2. Configure the Agent
 
@@ -99,8 +99,9 @@ Edit `config/initializers/ez_logs_agent.rb`:
 
 ```ruby
 EzLogsAgent.configure do |config|
-  # Required: Your API key from the EZLogs dashboard
-  config.project_token = "ezl_your_api_key_here"
+  # Required: your app's server key (Install & keys → Rails → Create server key).
+  # It can only send to EZLogs. Keep it in the environment, never in code or git.
+  config.project_token = ENV["EZLOGS_API_KEY"]
 end
 ```
 
@@ -344,7 +345,7 @@ All options have sensible defaults. **Only `project_token` is required.** `serve
 
 ```ruby
 EzLogsAgent.configure do |config|
-  config.project_token = "ezl_your_api_key_here"
+  config.project_token = ENV["EZLOGS_API_KEY"]
 end
 ```
 
@@ -356,9 +357,9 @@ EzLogsAgent.configure do |config|
   # Required Settings
   # ==========================================
 
-  # API Key (get this from your EZLogs dashboard under Install & keys)
-  # This is sent as a Bearer token in the Authorization header
-  config.project_token = "ezl_your_api_key_here"
+  # Your app's server key (Install & keys → Rails → Create server key), from the
+  # environment. Sent as a Bearer token; it can only send to EZLogs, never read.
+  config.project_token = ENV["EZLOGS_API_KEY"]
 
   # Server URL (where to send events). Optional: defaults to
   # ENV["EZLOGS_SERVER_URL"] if set, otherwise https://app.ezlogs.io.
@@ -790,11 +791,11 @@ Common validation errors:
 
 **Debug steps:**
 
-1. **Verify your API key:**
+1. **Verify your key:**
    - Log into your EZLogs dashboard
-   - Go to Install & keys (the menu behind your initials)
-   - Copy the active API key
-   - Paste it into `config.project_token` (include the `ezl_` prefix)
+   - Go to Install & keys (the menu behind your initials), Rails tab
+   - Copy your app's server key (`ezlsrv_…`; an older `ezl_` key also works)
+   - Put it in `EZLOGS_API_KEY` in your environment (`.env` locally, your host's settings in production), never in code
 
 2. **Check for extra characters:**
    ```ruby
