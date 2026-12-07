@@ -122,6 +122,7 @@ module EzLogsAgent
         # This establishes the correlation context for all downstream operations
         # (model callbacks, job enqueues, nested service calls, etc.)
         setup_correlation(env)
+        EzLogsAgent::OwnHosts.note_request(env) # its own calls back to itself keep the action
         EzLogsAgent::RenderedTemplate.reset
 
         start_time = current_time_ms

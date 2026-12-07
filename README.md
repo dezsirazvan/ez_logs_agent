@@ -379,9 +379,16 @@ EzLogsAgent.configure do |config|
   config.capture_database = true
 
   # Stamp X-Correlation-ID on outgoing Net::HTTP calls (Faraday, HTTParty,
-  # RestClient) and the `http` gem, so another service running an EZLogs agent joins the same
-  # action. Incoming calls adopt it only in the agents' own format. Default: true
+  # RestClient) and the `http` gem to your own services, so another service running an EZLogs
+  # agent joins the same action. Incoming calls adopt it only in the agents' own format.
+  # Your own services: your internal network (localhost, private addresses, Docker and
+  # Kubernetes service names, *.internal, *.local), the hosts your app answers on and their
+  # subdomains (also the host in your routes' and mailer's default_url_options). Never a third
+  # party (Stripe, OpenAI, AWS). Default: true
   config.propagate_correlation = true
+
+  # Your services on other domains that should get the header too. Default: []
+  config.correlation_hosts = ["api.example.com", "*.example-internal.com"]
 
   # Record calls to outside services as steps of the action (see "Calls to outside services").
   # Default: true

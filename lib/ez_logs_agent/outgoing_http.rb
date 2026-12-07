@@ -4,9 +4,10 @@ require "net/http"
 require "uri"
 
 module EzLogsAgent
-  # Stamps the current correlation id on outgoing HTTP calls as X-Correlation-ID,
-  # so a call to another service running an EZLogs agent joins this action (that
-  # agent honours it: Correlation.for_request). Covers Net::HTTP (and so
+  # Stamps the current correlation id on outgoing HTTP calls to the app's own
+  # services (OwnHosts) as X-Correlation-ID, so a call to another service running an
+  # EZLogs agent joins this action (that agent honours it: Correlation.for_request).
+  # Never on a call to a third party (OwnHosts says which). Covers Net::HTTP (and so
   # Faraday's default adapter, HTTParty, RestClient) and the `http` gem
   # (http.rb), which has its own sockets. Only when a correlation is current (a
   # captured request or job), never over a header the app set, never to the
@@ -19,7 +20,7 @@ module EzLogsAgent
       return nil if EzLogsAgent.configuration.propagate_correlation == false
 
       id = EzLogsAgent::Correlation.current
-      id if id && existing.nil? && !ezlogs_server?(host, port)
+      id if id && existing.nil? && !ezlogs_server?(host, port) && EzLogsAgent::OwnHosts.include?(host)
     rescue StandardError
       nil
     end

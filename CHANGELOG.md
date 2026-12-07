@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.34] — 2026-12-07
+
+### Changed
+- **X-Correlation-ID goes only to your own services.** It was stamped on every outgoing call made during a request or job, third parties included (Stripe, OpenAI, AWS). It was an opaque id and carried no data, but a strict API that refuses or signs unknown headers could reject the call. Now it goes only to your internal network (localhost, private addresses, Docker and Kubernetes service names, `*.internal`, `*.local`), the hosts your app answers on and their subdomains (seen on its requests, and the host in your routes' and mailer's `default_url_options`, so a Sidekiq worker or a rake task knows them too), and the hosts you list in the new `config.correlation_hosts` (`"api.example.com"`, `"*.example.com"`). Calls to anyone else are still recorded as steps, without the header. `propagate_correlation = false` still turns it off. Same rule as ezlogs-nextjs 0.4.30.
+- **Action needed only if** one of your services calls another of yours on a domain that is neither internal, nor a host this app answers on (or its subdomain), nor the host in your routes' or mailer's `default_url_options`: list it in `config.correlation_hosts`, or those calls start a new action instead of joining the one that made them.
+
 ## [0.2.33] — 2026-12-03
 
 ### Changed

@@ -45,9 +45,13 @@ module EzLogsAgent
     attr_accessor :capture_jobs
     attr_accessor :capture_commands
     attr_accessor :capture_database
-    # Stamp X-Correlation-ID on outgoing Net::HTTP calls so another service
-    # running an EZLogs agent joins the same action (default true).
+    # Stamp X-Correlation-ID on outgoing Net::HTTP calls to the app's own services so
+    # another service running an EZLogs agent joins the same action (default true).
     attr_accessor :propagate_correlation
+    # Hosts of the app's own services on other domains that get the header too
+    # ("api.example.com", "*.example.com"); its internal network and the hosts it
+    # answers on need nothing (OwnHosts).
+    attr_accessor :correlation_hosts
     attr_accessor :capture_outbound
     attr_accessor :excluded_hosts
     attr_accessor :excluded_paths
@@ -196,6 +200,7 @@ module EzLogsAgent
       @capture_commands = true             # console lines, rake tasks, runner scripts as actions (command.rb)
       @capture_database = true
       @propagate_correlation = true
+      @correlation_hosts = []              # the app's own services elsewhere (OwnHosts)
       @capture_outbound = true             # calls to outside services as steps (outbound_capture.rb)
       @excluded_hosts = []                 # hosts (and their subdomains) never recorded
       @excluded_paths = []                 # User-defined; combined with DEFAULT_EXCLUDED_PATHS

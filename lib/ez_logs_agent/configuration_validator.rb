@@ -78,6 +78,9 @@ module EzLogsAgent
         errors << "capture_outbound must be true or false (got: #{config.capture_outbound})"
       end
 
+      if config.correlation_hosts && !config.correlation_hosts.is_a?(Array)
+        errors << "correlation_hosts must be an array (got: #{config.correlation_hosts.class})"
+      end
       if config.excluded_hosts && !config.excluded_hosts.is_a?(Array)
         errors << "excluded_hosts must be an array (got: #{config.excluded_hosts.class})"
       end
