@@ -41,27 +41,33 @@ module EzLogsAgent
 
       MAX_BATCH_BYTES = 1_000_000
 
+      # A post's events with each one's JSON, encoded once to size the post: sending reuses it.
+      class Batch < Array
+        attr_accessor :encoded
+      end
+
       # Events split into posts of at most about 1 MB (the server refuses a post over 5 MB, and with it
       # every event inside): a busy moment sends several posts, never one refused whole.
       def batches(events)
         return [] if events.nil? || events.empty?
 
-        result = [[]]
+        result = [new_batch]
         size = 0
         events.each do |event|
           # An event JSON can't encode is dropped alone, never the whole post with it.
-          bytes = begin
-            JSON.generate(event).bytesize
+          json = begin
+            JSON.generate(event)
           rescue StandardError, JSON::GeneratorError => e
             Logger.debug("[Transport] dropped an event JSON can't encode: #{e.class}")
             next
           end
-          if size + bytes > MAX_BATCH_BYTES && result.last.any?
-            result << []
+          if size + json.bytesize > MAX_BATCH_BYTES && result.last.any?
+            result << new_batch
             size = 0
           end
           result.last << event
-          size += bytes + 1
+          result.last.encoded << json
+          size += json.bytesize + 1
         end
         result.reject(&:empty?)
       rescue StandardError
@@ -69,6 +75,12 @@ module EzLogsAgent
       end
 
       private
+
+      def new_batch
+        batch = Batch.new
+        batch.encoded = []
+        batch
+      end
 
       def post_events(events, timeout)
         uri = build_uri
@@ -103,7 +115,8 @@ module EzLogsAgent
         token = EzLogsAgent.configuration.project_token
         request["Authorization"] = "Bearer #{token}" if token
 
-        request.body = JSON.generate({ events: events })
+        encoded = events.is_a?(Batch) && events.encoded&.size == events.size ? events.encoded : nil
+        request.body = encoded ? "{\"events\":[#{encoded.join(',')}]}" : JSON.generate({ events: events })
         request
       end
 

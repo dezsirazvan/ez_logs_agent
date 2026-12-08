@@ -255,6 +255,21 @@ config.excluded_job_classes = [
 
 ---
 
+### `capture_in_test`
+
+**Type:** Boolean
+**Required:** No
+**Default:** `false` (or `true` when `EZLOGS_CAPTURE_IN_TEST=1`)
+
+The test environment (`Rails.env.test?`) sends nothing: a test run's records (factory users, fake orders) are not your app's activity, and a project token present there would mix them with production's. Set it to `true` only to capture from tests on purpose (for example against a test project).
+
+**Example:**
+```ruby
+config.capture_in_test = true
+```
+
+---
+
 ### `capture_commands`
 
 **Type:** Boolean

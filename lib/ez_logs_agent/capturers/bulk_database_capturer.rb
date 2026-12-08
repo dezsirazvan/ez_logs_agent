@@ -536,7 +536,7 @@ module EzLogsAgent
         def table_excluded?(model_class)
           return false unless model_class.respond_to?(:table_name)
 
-          @excluded_tables.include?(model_class.table_name)
+          ::EzLogsAgent::Configuration.excluded_model?(model_class, @excluded_tables)
         rescue StandardError
           false
         end
@@ -605,7 +605,8 @@ module EzLogsAgent
         def format_value_for_json(value)
           case value
           when ::Time, ::DateTime
-            value.iso8601
+            # Its fraction too, as the database keeps it: two saves in one second are two times, never "no change".
+            value.iso8601(value.respond_to?(:usec) && value.usec.positive? ? 6 : 0)
           when ::Date
             value.to_s
           when ::BigDecimal

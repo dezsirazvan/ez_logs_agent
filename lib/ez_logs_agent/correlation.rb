@@ -1,4 +1,5 @@
 require "securerandom"
+require "digest"
 require "request_store"
 
 module EzLogsAgent
@@ -46,6 +47,22 @@ module EzLogsAgent
       return true unless match
 
       (Time.now.to_f * 1000).to_i - match[1].to_i <= JOB_MAX_AGE_MS
+    end
+
+    # A job pushed without our id (another service, a script without the agent): its runs would each start a
+    # new action ("Retry failed payment failed" four times). Sidekiq keeps the job's id and push time on every
+    # retry, so an id in our format made of them is the same for every run: its retries are one action, under
+    # the same hour rule as an enqueuing action's (a retry hours later is news of its own). nil without both.
+    def self.for_job_payload(job)
+      jid = job["jid"].to_s
+      created = job["created_at"]
+      return nil if jid.empty? || !created.is_a?(Numeric) || created <= 0
+
+      ms = created > 100_000_000_000 ? created.to_i : (created * 1000).to_i # Sidekiq 7+: ms; before: seconds
+      id = "ezl_#{ms}_#{Digest::SHA256.hexdigest(jid)[0, 8]}"
+      INBOUND_ID.match?(id) && recent_for_job?(id) ? id : nil
+    rescue StandardError
+      nil
     end
 
     # The request's correlation id: the calling service's when trusted, else new.

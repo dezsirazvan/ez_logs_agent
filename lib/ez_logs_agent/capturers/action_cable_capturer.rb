@@ -50,13 +50,26 @@ module EzLogsAgent
         false
       end
 
+      # The person behind a connection, asked of the app's hook once per connection (its person
+      # doesn't change while it is open), not on every message: a busy channel (typing, cursors)
+      # would otherwise run the hook, often a database read, on each one. Kept on the connection
+      # object itself, so it lives exactly as long. No person found is asked again (someone may
+      # sign in on the page).
+      ACTOR_IVAR = :@__ezlogs_actor
+
       def actor_for(channel)
         hook = EzLogsAgent.configuration.actor_from_request
         return nil unless hook.respond_to?(:call)
 
-        env = channel.connection.respond_to?(:env) ? channel.connection.env : nil
+        connection = channel.connection
+        known = connection.instance_variable_get(ACTOR_IVAR)
+        return known if known
+
+        env = connection.respond_to?(:env) ? connection.env : nil
         actor = env && hook.call(env, nil)
-        actor.is_a?(Hash) && EzLogsAgent::ActorValidator.valid?(actor) ? EzLogsAgent::ActorValidator.sanitize(actor) : nil
+        actor = actor.is_a?(Hash) && EzLogsAgent::ActorValidator.valid?(actor) ? EzLogsAgent::ActorValidator.sanitize(actor) : nil
+        connection.instance_variable_set(ACTOR_IVAR, actor) if actor && !connection.frozen?
+        actor
       rescue StandardError
         nil
       end

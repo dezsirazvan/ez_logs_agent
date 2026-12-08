@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.36] — 2026-12-08
+
+### Changed
+- **The test environment sends nothing.** Under `Rails.env.test?` the agent captures and sends nothing (no
+  thread, no startup line): a test run's records (factory users, fake orders) are not the app's activity,
+  and a project token present in the test environment mixed them with production's. Opt in with
+  `config.capture_in_test = true` or `EZLOGS_CAPTURE_IN_TEST=1`.
+
+### Fixed
+- **A save that changed nothing sends nothing.** Rails runs `after_update` for a save whose values were all the
+  same (no UPDATE ran); the agent sent it as an update (a page saving its unchanged settings on every load read
+  "Updated profile"). Now an update with empty `saved_changes` is not sent.
+- **A form refused by validation reads as refused, whatever the app answered.** A write that saved no row while
+  the app's own validation refused a save (`save` returned false) is a refusal with the app's messages ("Last
+  name can't be blank"): an Inertia or Turbo app redirects back to the form, an API answers 200 with its errors.
+  A `valid?` check alone (a preview, a dry run) refuses nothing; an excluded table's messages and an app's own
+  `:base` sentences (they can quote what was typed) are never sent.
+- **The session store is never captured, under any name** (`ActiveRecord::SessionStore::Session` or the app's
+  own), nor a schema-qualified excluded table; a job retried by Sidekiq or ActiveJob stays one action across
+  its retries (an id from the job's own id when it carries none of ours, within the hour).
+- **A time keeps its fraction of a second** (as the database stores it): two saves in one second (an `archived_at`
+  set twice) never look unchanged.
+- **A request ended by an exception Rails answers with a status sends that status** (its `rescue_responses`, the
+  app's own config included: `ActiveRecord::RecordInvalid` 422, `RecordNotFound` 404). A validation that raised
+  ("Validation failed: Name can't be blank") read as a crash without its reason; it now reads as refused, with it.
+  An exception answered 500 is still sent without a status (a crash).
+- **Install template:** people are labelled by their name, else their email (the install prompt's rule).
+- **Action Cable: the app's actor hook runs once per connection**, not on every channel message (a busy
+  channel, typing or cursors, ran it, often a database read, each time). A connection with no person yet is
+  asked again on its next message.
+- **Each event is encoded to JSON once**: sizing a post and sending it shared the work, which was done twice.
+
 ## [0.2.35] — 2026-12-07
 
 Safe in any app, of any size: a load test and a full audit of the agent (docs/audits/agent_safety_2026-12.md
@@ -71,7 +103,7 @@ in the EZLogs repository).
 ## [0.2.30] — 2026-11-30
 
 ### Added
-- **An outside call says which job run made it.** Each run of a job (Sidekiq, ActiveJob) gets a random id (`run_id`, 16 hex characters, no meaning). It is sent on that run's job event and on every outside call and email made inside it, so EZLogs shows each call under the job that made it: "ran 'Sync telco' · fetch subscriptions: read data from tele2.se 3 times". The link comes from the run itself, not from timing, so two runs at the same moment stay apart. A call made by the request itself carries none.
+- **An outside call says which job run made it.** Each run of a job (Sidekiq, ActiveJob) gets a random id (`run_id`, 16 hex characters, no meaning). It is sent on that run's job event and on every outside call and email made inside it, so EZLogs shows each call under the job that made it: "ran 'Sync telco' · fetch subscriptions: read data from telcopartner.se 3 times". The link comes from the run itself, not from timing, so two runs at the same moment stay apart. A call made by the request itself carries none.
 - **A call to a private host says what it is, never its name.** The host of a call to `localhost:4318`, `10.0.3.7`, `billing` or `jsmith.local` was never sent, and the call read "a service". It is still never sent. The call now carries `host_kind: "internal"` and the port, and reads "an internal service". A call to a public IP address carries `host_kind: "address"`, with no port. Optional fields; nothing to configure.
 
 ## [0.2.29] — 2026-11-29

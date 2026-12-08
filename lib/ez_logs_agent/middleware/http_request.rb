@@ -440,9 +440,12 @@ module EzLogsAgent
         return if browser_plumbing?(env)
 
         duration_ms = current_time_ms - start_time
+        status ||= answered_status(exception)
         outcome, error_message = determine_outcome(status, exception, graphql_response_errors)
         outcome, error_message = refused_form(env, status, outcome, error_message)
         outcome, error_message = refused_redirect(env, status, outcome, error_message)
+        outcome, error_message = refused_invalid(env, status, outcome, error_message)
+        error_message = with_validation_reason(status, outcome, error_message)
 
         # Convert start_time (ms) to Time object for EventBuilder
         # This ensures events are timestamped at START, not completion
@@ -461,6 +464,18 @@ module EzLogsAgent
       rescue => e
         # NEVER crash host app, even if event capture fails
         log_error("capture_event failed: #{e.class}")
+      end
+
+      # An exception that escaped the app is answered by Rails with the status its rescue_responses give it, the
+      # app's own config included (RecordInvalid 422, RecordNotFound 404): what the person got. nil for a crash (500)
+      # or outside Rails.
+      def answered_status(exception)
+        return nil unless exception && defined?(::ActionDispatch::ExceptionWrapper)
+
+        code = ::ActionDispatch::ExceptionWrapper.status_code_for_exception(exception.class.name)
+        code == 500 ? nil : code
+      rescue StandardError
+        nil
       end
 
       # Build Event hash via EventBuilder
@@ -1317,6 +1332,7 @@ module EzLogsAgent
       # 7+ answers 422 there; older apps and `render :new` without a status
       # answer 200. Proof from the template actually rendered, never a guess.
       FORM_VIEW_FOR = { "create" => "new", "update" => "edit" }.freeze
+      REFUSED_FORM = "Not saved: the form was shown again"
       WRITE_METHODS = %w[POST PUT PATCH].freeze
 
       def refused_form(env, status, outcome, error_message)
@@ -1331,10 +1347,29 @@ module EzLogsAgent
         return [outcome, error_message] if EzLogsAgent::RenderedTemplate.wrote_rows? # "save and add another"
         return [outcome, error_message] unless File.basename(template.to_s).split(".").first == form_view
 
-        ["failure", "Not saved: the form was shown again"]
+        ["failure", REFUSED_FORM]
       rescue => e
         log_error("refused_form failed: #{e.class}")
         [outcome, error_message]
+      end
+
+      # A save refused by validation (422, or the form shown again with 200) says the app's own messages
+      # ("Last name can't be blank"), never "HTTP 422". Only for those: a validation that failed inside a
+      # request that then succeeded, or failed for another reason, is no reason of its.
+      RECORD_INVALID = "ActiveRecord::RecordInvalid"
+
+      def with_validation_reason(status, outcome, error_message)
+        return error_message unless outcome == "failure" &&
+                                    (status == 422 || error_message == REFUSED_FORM || error_message.to_s.start_with?(RECORD_INVALID))
+
+        reason = EzLogsAgent::RenderedTemplate.validation_reason
+        return reason if reason
+        # A raised RecordInvalid's message lists every message, the ones invalid! never sends too (a :base sentence,
+        # a personal field's): only its class goes when none could be kept.
+        error_message.to_s.start_with?(RECORD_INVALID) ? RECORD_INVALID : error_message
+      rescue => e
+        log_error("validation reason failed: #{e.class}")
+        error_message
       end
 
       # A write that redirects, wrote no row and leaves an alert for the next page (`flash[:alert]` or
@@ -1363,6 +1398,23 @@ module EzLogsAgent
         ["failure", reason.strip[0, MAX_FLASH_REASON]]
       rescue => e
         log_error("refused_redirect failed: #{e.class}")
+        [outcome, error_message]
+      end
+
+      # A write that wrote no row while the app's own validation failed (a record's errors, read by
+      # RenderedTemplate.invalid!) was refused, whatever it answered: an Inertia or Turbo app redirects back to
+      # the form (302/303), an API answers 200 with its errors. The app's messages are the reason. Proof from
+      # the validation itself, never from the status; a request that saved anything is never refused here.
+      def refused_invalid(env, status, outcome, error_message)
+        return [outcome, error_message] unless outcome == "success" && status.to_i.between?(200, 399)
+        return [outcome, error_message] unless EzLogsAgent.configuration.capture_database
+        return [outcome, error_message] unless WRITE_METHODS.include?(env["REQUEST_METHOD"])
+        return [outcome, error_message] if EzLogsAgent::RenderedTemplate.wrote_rows?
+
+        reason = EzLogsAgent::RenderedTemplate.validation_reason
+        reason ? ["failure", reason] : [outcome, error_message]
+      rescue => e
+        log_error("refused_invalid failed: #{e.class}")
         [outcome, error_message]
       end
 

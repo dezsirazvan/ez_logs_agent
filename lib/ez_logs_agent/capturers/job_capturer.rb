@@ -136,6 +136,7 @@ module EzLogsAgent
           # after its action started is its own action (Correlation.recent_for_job?)
           enqueued_by = job["correlation_id"]
           correlation_id = (enqueued_by if enqueued_by && EzLogsAgent::Correlation.recent_for_job?(enqueued_by)) ||
+                           (EzLogsAgent::Correlation.for_job_payload(job) unless enqueued_by) ||
                            EzLogsAgent::Correlation.generate
           EzLogsAgent::Correlation.current = correlation_id
           EzLogsAgent::Correlation.job_run = SecureRandom.hex(8) # this run's own, its calls carry it

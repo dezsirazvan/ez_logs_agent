@@ -77,6 +77,12 @@ module EzLogsAgent
     # - Fall back to starting here for non-forking servers (Puma single mode, WEBrick)
     #
     config.after_initialize do
+      # Nothing in the test environment unless asked (capture_in_test): no capture, no thread, no line.
+      if skipped_in_test?
+        EzLogsAgent.active = false
+        next
+      end
+
       # Validate configuration before doing anything
       validation_result = validate_configuration
       announce_startup(validation_result)
@@ -343,6 +349,15 @@ module EzLogsAgent
     # If configuration has warnings, logs them but continues.
     #
     # @return [Boolean] true if valid or has only warnings, false if invalid
+    # The test environment sends nothing unless config.capture_in_test (EZLOGS_CAPTURE_IN_TEST=1):
+    # a test run's records (factory users, fake orders) are not the app's activity, and a token
+    # present in the test environment would mix them with production's.
+    #
+    # @return [Boolean]
+    def self.skipped_in_test?
+      Rails.env.test? && !EzLogsAgent.configuration.capture_in_test
+    end
+
     def self.validate_configuration
       result = EzLogsAgent::ConfigurationValidator.validate(EzLogsAgent.configuration)
 

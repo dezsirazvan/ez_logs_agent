@@ -128,6 +128,17 @@ module EzLogsAgent
           EzLogsAgent::Logger.error("[DatabaseCapturer] Installation failed: #{e.class}")
         end
 
+        # A save of a captured model refused by its validation: its messages kept for the request (never an excluded
+        # table's). Never raises.
+        def save_refused(model)
+          return unless @capture_enabled
+          return if model.errors.empty? || EzLogsAgent::Configuration.excluded_model?(model.class, @excluded_tables || [])
+
+          EzLogsAgent::RenderedTemplate.invalid!(model)
+        rescue StandardError
+          nil
+        end
+
         # Handles after_create callback
         #
         # @param model [ActiveRecord::Base] The created model instance
@@ -151,6 +162,9 @@ module EzLogsAgent
         # @return [void]
         def handle_update(model)
           return unless capture_enabled?
+          # A save that changed nothing ran no UPDATE (Rails skips it) but still runs after_update: nothing happened,
+          # so nothing is sent (a page that saves its settings unchanged on every load is no "Updated profile").
+          return if model.respond_to?(:saved_changes) && model.saved_changes.empty?
           return ::EzLogsAgent::RenderedTemplate.wrote_rows! if table_excluded?(model) # never read an excluded row
 
           context = extract_change_context(model) || {}
@@ -242,8 +256,8 @@ module EzLogsAgent
         SESSION_TABLES = %w[sessions session].freeze
 
         def note_session_sign_in(model)
-          table = model.class.respond_to?(:table_name) ? model.class.table_name : nil
-          return unless SESSION_TABLES.include?(table) && @excluded_tables.include?(table)
+          table = model.class.respond_to?(:table_name) ? model.class.table_name.to_s.split(".").last.to_s.delete('"') : nil
+          return unless SESSION_TABLES.include?(table) && table_excluded?(model)
           return unless model.has_attribute?(:user_id) && !model.user_id.nil?
 
           EzLogsAgent::Middleware::HttpRequest.note_signed_in
@@ -259,7 +273,7 @@ module EzLogsAgent
         def table_excluded?(model)
           return false unless model.class.respond_to?(:table_name)
 
-          @excluded_tables.include?(model.class.table_name)
+          EzLogsAgent::Configuration.excluded_model?(model.class, @excluded_tables)
         rescue StandardError
           false
         end
@@ -626,7 +640,8 @@ module EzLogsAgent
         def format_value_for_json(value)
           case value
           when Time, DateTime
-            value.iso8601
+            # Its fraction too, as the database keeps it: two saves in one second are two times, never "no change".
+            value.iso8601(value.respond_to?(:usec) && value.usec.positive? ? 6 : 0)
           when Date
             value.to_s
           when BigDecimal
@@ -662,6 +677,22 @@ module EzLogsAgent
         DatabaseCapturer.note_write if result
         DatabaseCapturer.handle_columns_update(self, before) if result && before.any?
         result
+      end
+
+      # A save refused by validation (`save` returned false): its messages, the reason a refused form gives
+      # (RenderedTemplate). Only a save that was tried: a `valid?` check alone (a preview, a dry run) refuses nothing.
+      def save(*args, **options, &block)
+        result = super
+        DatabaseCapturer.save_refused(self) if result == false
+        result
+      end
+
+      # `save!` (and `create!`, `update!`) never calls `save`: its refusal is the RecordInvalid it raises, unchanged.
+      def save!(*args, **options, &block)
+        super
+      rescue ::ActiveRecord::RecordInvalid => e
+        DatabaseCapturer.save_refused(self) if e.record.equal?(self)
+        raise
       end
 
       def delete

@@ -441,7 +441,7 @@ EzLogsAgent.configure do |config|
 
     {
       id: user.id.to_s,       # Stable identifier
-      label: user.email        # Human-readable display (optional)
+      label: user.try(:name).presence || user.email # The person's name, else their email (optional)
     }
   }
 
@@ -550,7 +550,7 @@ EzLogsAgent.configure do |config|
     # Return actor hash
     {
       id: user.id.to_s,       # Required: stable identifier
-      label: user.email        # Optional: human-readable display
+      label: user.try(:name).presence || user.email # Optional: their name, else their email
     }
   }
 end

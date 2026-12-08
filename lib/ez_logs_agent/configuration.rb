@@ -44,6 +44,9 @@ module EzLogsAgent
     attr_accessor :capture_http
     attr_accessor :capture_jobs
     attr_accessor :capture_commands
+    # The test environment (Rails.env.test?) sends nothing unless this is true
+    # (EZLOGS_CAPTURE_IN_TEST=1): a test run's records are not the app's activity.
+    attr_accessor :capture_in_test
     attr_accessor :capture_database
     # Stamp X-Correlation-ID on outgoing Net::HTTP calls to the app's own services so
     # another service running an EZLogs agent joins the same action (default true).
@@ -198,6 +201,7 @@ module EzLogsAgent
       @capture_http = true
       @capture_jobs = true
       @capture_commands = true             # console lines, rake tasks, runner scripts as actions (command.rb)
+      @capture_in_test = %w[1 true yes].include?(ENV["EZLOGS_CAPTURE_IN_TEST"].to_s.strip.downcase)
       @capture_database = true
       @propagate_correlation = true
       @correlation_hosts = []              # the app's own services elsewhere (OwnHosts)
@@ -225,6 +229,22 @@ module EzLogsAgent
     # Returns all excluded tables (defaults + user-configured)
     def all_excluded_tables
       DEFAULT_EXCLUDED_TABLES + (@excluded_tables || [])
+    end
+
+    # Whether a model's rows are never captured: its table is in `list` (all_excluded_tables), by its
+    # full name or by its name without a schema ("portal.sessions" is "sessions"), or it is the
+    # activerecord-session_store model under any table name (a session's data is credential material).
+    # One rule for row callbacks and bulk writes.
+    def self.excluded_model?(model_class, list)
+      return true if defined?(::ActiveRecord::SessionStore::Session) && model_class <= ::ActiveRecord::SessionStore::Session
+
+      name = model_class.table_name.to_s
+      return true if list.include?(name)
+
+      bare = name.split(".").last.to_s.delete('"')
+      bare != name && list.include?(bare)
+    rescue StandardError
+      false
     end
 
     # Returns all excluded job classes (defaults + user-configured)
