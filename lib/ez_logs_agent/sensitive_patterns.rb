@@ -54,6 +54,37 @@ module EzLogsAgent
     def match?(key)
       return false if key.nil?
 
+      # A pure function of the key and the configured patterns, asked for every key of every
+      # event: remembered per key (bounded), forgotten when the configured patterns change.
+      # An error is never remembered (it answers true, fail closed).
+      users = user_patterns_cache
+      users_id = users.object_id
+      memo = @memo
+      if @memo_users_id != users_id || memo.size >= MEMO_MAX
+        memo = @memo = {}
+        @memo_users_id = users_id
+      end
+      text = key.to_s
+      known = memo[text]
+      return known unless known.nil?
+
+      result = computed_match?(text, users)
+      # Only into the memo of the patterns it was computed with (a reconfiguration meanwhile
+      # starts a new one), and never a long key (a JSON body's or a column's own text).
+      memo[text.frozen? ? text : text.dup.freeze] = result if text.length <= MEMO_KEY_MAX && @memo_users_id == users_id
+      result
+    rescue StandardError
+      # Defensive: if configuration access raises, treat as sensitive.
+      # Better to over-mask than to leak.
+      true
+    end
+
+    MEMO_MAX = 4_096
+    MEMO_KEY_MAX = 256
+    @memo = {}
+    @memo_users_id = nil
+
+    def computed_match?(key, user_patterns)
       key_lower = key.to_s.downcase
       words = key.to_s.gsub(/([a-z0-9])([A-Z])/, '\1_\2').downcase.split(/[^a-z0-9]+/)
       return true if WORD_PATTERNS.intersect?(words)
@@ -63,13 +94,9 @@ module EzLogsAgent
       joined = words.join("_")
       return true if PATTERNS.any? { |pattern| key_lower.include?(pattern) || joined.include?(pattern) }
 
-      user_patterns = user_patterns_cache
-      user_patterns.any? { |pattern| key_lower.include?(pattern) || joined.include?(pattern) }
-    rescue StandardError
-      # Defensive: if configuration access raises, treat as sensitive.
-      # Better to over-mask than to leak.
-      true
+      (user_patterns || []).any? { |pattern| key_lower.include?(pattern) || joined.include?(pattern) }
     end
+    private_class_method :computed_match?
 
     # Memoized lookup of user-configured patterns, already lowercased.
     # Called per HTTP param, per DB attribute, per job arg key. Without

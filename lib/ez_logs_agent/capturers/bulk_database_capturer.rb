@@ -152,19 +152,18 @@ module EzLogsAgent
         rescue StandardError => e
           # Patching is best-effort — if AR's Relation isn't there or the
           # prepend raises, the capturer still works with payload[:row_count].
-          ::EzLogsAgent::Logger.debug("[BulkDatabaseCapturer] could not patch Relation: #{e.class}: #{e.message}")
+          ::EzLogsAgent::Logger.debug("[BulkDatabaseCapturer] could not patch Relation: #{e.class}")
         end
 
-        # Patches the row_count on the most recently buffered bulk_database
-        # event when its model matches `model_class`. Called from the
-        # RelationRowCountStash module immediately after `super` returns
-        # from delete_all / update_all. The buffer's `peek_last` API is
-        # the lightweight read path; we mutate in place because the
-        # event hash hasn't been serialized yet.
+        # Patches the row_count on the bulk_database event this thread just built for this
+        # statement, when its model matches `model_class`. Called from the RelationRowCountStash
+        # module immediately after `super` returns from delete_all / update_all; the event may be
+        # in the buffer or waiting on its transaction (Rails 7.2+), never serialized yet.
         def backfill_row_count(real_count, model_class)
           return if real_count.nil?
 
-          tail = ::EzLogsAgent::Buffer.peek_last
+          tail = Thread.current[:ezlogs_pending_bulk]
+          Thread.current[:ezlogs_pending_bulk] = nil
           return unless tail.is_a?(Hash)
           return unless tail[:source_type] == "bulk_database"
           return unless tail.dig(:source_data, :model_class) == model_class.name
@@ -174,7 +173,7 @@ module EzLogsAgent
             rids.first[:resource_id] = "bulk:#{real_count}"
           end
         rescue StandardError => e
-          ::EzLogsAgent::Logger.debug("[BulkDatabaseCapturer] backfill_row_count failed: #{e.class}: #{e.message}")
+          ::EzLogsAgent::Logger.debug("[BulkDatabaseCapturer] backfill_row_count failed: #{e.class}")
         end
       end
 
@@ -295,10 +294,14 @@ module EzLogsAgent
 
           push_when_committed(payload[:connection], event)
         rescue Exception => e # rubocop:disable Lint/RescueException
-          # See class comment: a raise from an AS::N handler hurts other
-          # subscribers, so we swallow EVERYTHING (not just StandardError).
-          # Logged at error level so a regression surfaces in customer
-          # debug output, but never re-raised.
+          # A raise from an AS::N handler hurts other subscribers, so our own errors are swallowed,
+          # whatever their class. Never an interrupt aimed at the app's thread: a Timeout, a
+          # Rack::Timeout, Sidekiq's shutdown or Thread#raise land here only by chance (the
+          # handler runs inside the app's query) and must reach the app as they were meant to.
+          raise if e.is_a?(Timeout::Error) || e.is_a?(SignalException) || e.is_a?(SystemExit) ||
+                   (defined?(::Rack::Timeout::Error) && e.is_a?(::Rack::Timeout::Error)) ||
+                   e.class.name.to_s.match?(/\A(Sidekiq::Shutdown|Rack::Timeout::)/)
+
           safe_log_error("handle_notification", e)
         end
 
@@ -570,6 +573,9 @@ module EzLogsAgent
         #
         # @return [Boolean]
         def push_when_committed(connection, event)
+          # This statement's own event, for the count its Relation method returns next, on this thread
+          # (backfill_row_count): never another event that happens to be last in the buffer.
+          Thread.current[:ezlogs_pending_bulk] = event if event.is_a?(Hash) && event[:source_type] == "bulk_database"
           ::EzLogsAgent::Transactional.push(connection, event)
         end
 
@@ -613,7 +619,7 @@ module EzLogsAgent
 
         def safe_log_error(stage, exception)
           ::EzLogsAgent::Logger.error(
-            "[BulkDatabaseCapturer] #{stage} failed: #{exception.class} - #{exception.message}"
+            "[BulkDatabaseCapturer] #{stage} failed: #{exception.class}"
           )
         rescue StandardError
           # Even logging can fail in pathological boot states. We've done

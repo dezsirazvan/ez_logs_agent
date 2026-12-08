@@ -297,6 +297,9 @@ module EzLogsAgent
     # leave the template intact but produce no column for the bind, in
     # which case the bind ships with column: nil. The display layer
     # handles nil-column binds.
+    # At most this many filter values are sent (the rest of a very long IN list is not).
+    MAX_BINDS = 1_000
+
     def build_template_and_binds(where_sql, type_casted_binds)
       return [nil, []] if where_sql.nil?
 
@@ -306,13 +309,18 @@ module EzLogsAgent
       binds = []
       bind_index = 0
 
-      # Walk the template scanning each placeholder, looking backward
-      # for the nearest column identifier to its left.
+      # Walk the template scanning each placeholder, looking backward for the column to its left,
+      # only in the text since the previous placeholder: a column and its operator always sit there,
+      # so the result is the same as reading the whole prefix, in linear time (an `IN ($1 … $65535)`
+      # of a large `where(id: ids).delete_all` was quadratic in the app's thread).
+      previous_end = 0
       template.scan(PLACEHOLDER) do
         match_data = Regexp.last_match
         next unless match_data
+        break if bind_index >= MAX_BINDS
 
-        column = nearest_column_left_of(template, match_data.begin(0))
+        column = nearest_column_left_of(template[previous_end...match_data.begin(0)], nil)
+        previous_end = match_data.end(0)
         value = type_casted_binds[bind_index]
         binds << { column: column, value: value }
         bind_index += 1
@@ -325,7 +333,7 @@ module EzLogsAgent
     # the WHERE clause. Used to attribute each bind to its column name
     # so we can mask sensitive values by name downstream.
     def nearest_column_left_of(where_sql, pos)
-      prefix = where_sql[0...pos]
+      prefix = pos.nil? ? where_sql : where_sql[0...pos]
       # Look for the last identifier before the operator (=, <, >, etc.)
       match = prefix.match(/#{COLUMN}\s*(?:=|<>|!=|<=|>=|<|>|LIKE|IN|IS)\s*\z/i)
       return nil unless match

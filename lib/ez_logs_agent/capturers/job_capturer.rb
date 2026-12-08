@@ -61,7 +61,7 @@ module EzLogsAgent
           rescue StandardError => e
             # Never crash the host application during correlation injection
             # Log error, then continue
-            EzLogsAgent::Logger.error("[JobCapturer::ClientMiddleware] Error during correlation injection: #{e.class} - #{e.message}")
+            EzLogsAgent::Logger.error("[JobCapturer::ClientMiddleware] Error during correlation injection: #{e.class}")
           end
 
           # Always yield to next middleware
@@ -191,7 +191,7 @@ module EzLogsAgent
           EzLogsAgent::Buffer.push(event)
         rescue StandardError => e
           # Defensive: never crash the host application during event capture
-          EzLogsAgent::Logger.error("[JobCapturer::ServerMiddleware] Failed to capture success event: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[JobCapturer::ServerMiddleware] Failed to capture success event: #{e.class}")
         end
 
         # Captures failed job execution.
@@ -216,7 +216,7 @@ module EzLogsAgent
           EzLogsAgent::Buffer.push(event)
         rescue StandardError => e
           # Defensive: never crash the host application during event capture
-          EzLogsAgent::Logger.error("[JobCapturer::ServerMiddleware] Failed to capture failure event: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[JobCapturer::ServerMiddleware] Failed to capture failure event: #{e.class}")
         end
 
         # Extracts relevant job data for event source_data.
@@ -269,7 +269,7 @@ module EzLogsAgent
 
           EzLogsAgent::Sanitizer.sanitize_args(raw)
         rescue StandardError => e
-          EzLogsAgent::Logger.debug("[JobCapturer::ServerMiddleware] argument extraction failed: #{e.class}: #{e.message}")
+          EzLogsAgent::Logger.debug("[JobCapturer::ServerMiddleware] argument extraction failed: #{e.class}")
           nil
         end
 

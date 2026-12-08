@@ -9,6 +9,8 @@ module EzLogsAgent
   class Buffer
     @queue = []
     @monitor = Monitor.new
+    @dropped_since_warn = 0
+    @last_drop_warn_at = nil
 
     class << self
       # Add event to buffer. Drops oldest if full.
@@ -22,14 +24,38 @@ module EzLogsAgent
         @monitor.synchronize do
           if @queue.size >= max_size
             @queue.shift
-            log_warn("[Buffer] Buffer full (#{max_size}), dropped oldest event")
+            note_dropped(max_size)
           end
 
           @queue.push(event)
         end
       rescue => error
-        log_error("[Buffer] push failed: #{error.message}")
+        log_error("[Buffer] push failed: #{error.class}")
         # Fail open: discard event, never crash host
+      end
+
+      # One line a minute while events are dropped, never one per event: a full buffer means
+      # EZLogs is unreachable or slow, and the app's logs must not fill with our warnings.
+      DROP_WARN_INTERVAL = 60
+
+      # Called inside @monitor.
+      def note_dropped(max)
+        @dropped_since_warn += 1
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        return if @last_drop_warn_at && now - @last_drop_warn_at < DROP_WARN_INTERVAL
+
+        noun = @dropped_since_warn == 1 ? "event" : "events"
+        log_warn("[Buffer] Buffer full (#{max}): dropped the #{@dropped_since_warn} oldest #{noun}#{' in the last minute' if @last_drop_warn_at}")
+        @last_drop_warn_at = now
+        @dropped_since_warn = 0
+      end
+
+      # Test-only.
+      def reset_drop_warnings!
+        @monitor.synchronize do
+          @dropped_since_warn = 0
+          @last_drop_warn_at = nil
+        end
       end
 
       # Flush all buffered events and clear buffer atomically.
@@ -43,7 +69,7 @@ module EzLogsAgent
         # A measured outside call becomes its event here, off the app's call (OutboundCapture).
         events.filter_map { |e| e.respond_to?(:to_event) ? e.to_event : e }
       rescue => error
-        log_error("[Buffer] flush failed: #{error.message}")
+        log_error("[Buffer] flush failed: #{error.class}")
         []
       end
 
@@ -52,7 +78,7 @@ module EzLogsAgent
       def size
         @monitor.synchronize { @queue.size }
       rescue => error
-        log_error("[Buffer] size failed: #{error.message}")
+        log_error("[Buffer] size failed: #{error.class}")
         0
       end
 
@@ -61,7 +87,7 @@ module EzLogsAgent
       def clear
         @monitor.synchronize { @queue.clear }
       rescue => error
-        log_error("[Buffer] clear failed: #{error.message}")
+        log_error("[Buffer] clear failed: #{error.class}")
         # Best effort, ignore failures
       end
 
@@ -75,7 +101,7 @@ module EzLogsAgent
       def peek_last
         @monitor.synchronize { @queue.last }
       rescue => error
-        log_error("[Buffer] peek_last failed: #{error.message}")
+        log_error("[Buffer] peek_last failed: #{error.class}")
         nil
       end
 

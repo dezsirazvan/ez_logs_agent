@@ -19,6 +19,8 @@ module EzLogsAgent
     # Exit budget: wait this long for the loop thread, then cap the final send
     STOP_JOIN_SECONDS = 2
     FINAL_FLUSH_SECONDS = 3
+    # The process that loaded the app: a Resque worker loads it, then forks a child per job.
+    LOADED_IN_PID = Process.pid
 
     class << self
       # Start the background flush thread
@@ -56,8 +58,31 @@ module EzLogsAgent
         Timeout.timeout(FINAL_FLUSH_SECONDS) { Transport.batches(Buffer.flush).each { |batch| Transport.send(batch, timeout: 1) } }
 
         Logger.debug("[FlushScheduler] Stopped")
-      rescue => error
-        Logger.error("[FlushScheduler] Failed to stop: #{error.class} - #{error.message}")
+      # Exception, not only StandardError: at exit an error that is not a StandardError (a test
+      # suite's WebMock::NetConnectNotAllowedError, Timeout::Error) must never become the process's
+      # exit status (a passing test run reported as failed).
+      rescue Exception => error # rubocop:disable Lint/RescueException
+        Logger.error("[FlushScheduler] Failed to stop: #{error.class}")
+      end
+
+      # Sends what is buffered now, on this thread, bounded like the exit flush: for a process that
+      # ends without at_exit (a Resque child, `exit!`) right after its job.
+      def flush_now_bounded
+        Timeout.timeout(FINAL_FLUSH_SECONDS) { Transport.batches(Buffer.flush).each { |batch| Transport.send(batch, timeout: 1) } }
+      rescue Exception => error # rubocop:disable Lint/RescueException
+        raise if error.is_a?(SystemExit) || error.is_a?(SignalException)
+
+        Logger.error("[FlushScheduler] Flush failed: #{error.class}")
+      end
+
+      # Resque runs each job in a forked child that ends with `exit!` (no at_exit, no flush thread
+      # tick): its job's events are sent when the job ends. A child is a fork of the worker that
+      # loaded the app, under Resque's process name; a worker running jobs in itself
+      # (FORK_PER_JOB=false) is not one, its flush thread sends them.
+      def resque_child?
+        defined?(::Resque::Worker) && Process.pid != LOADED_IN_PID && $PROGRAM_NAME.to_s.start_with?("resque")
+      rescue StandardError
+        false
       end
 
       # Check if the scheduler is currently running
@@ -78,7 +103,7 @@ module EzLogsAgent
           flush_and_send
         end
       rescue => error
-        Logger.error("[FlushScheduler] Loop crashed: #{error.class} - #{error.message}")
+        Logger.error("[FlushScheduler] Loop crashed: #{error.class}")
       end
 
       # Sleep for configured interval
@@ -86,7 +111,7 @@ module EzLogsAgent
         interval = send_interval
         sleep(interval)
       rescue => error
-        Logger.error("[FlushScheduler] Sleep failed: #{error.message}")
+        Logger.error("[FlushScheduler] Sleep failed: #{error.class}")
         sleep(5) # Defensive fallback
       end
 
@@ -96,8 +121,12 @@ module EzLogsAgent
         return if events.nil? || events.empty?
 
         Transport.batches(events).each { |batch| RetrySender.send(batch) }
-      rescue => error
-        Logger.error("[FlushScheduler] Flush and send failed: #{error.class} - #{error.message}")
+      # Any error of a send (a test's WebMock refusal is an Exception) ends this tick only, never
+      # the flush thread: it keeps sending later. A Thread#kill or exit is not rescued here.
+      rescue Exception => error # rubocop:disable Lint/RescueException
+        raise if error.is_a?(SystemExit) || error.is_a?(SignalException)
+
+        Logger.error("[FlushScheduler] Flush and send failed: #{error.class}")
       end
 
       # Get send_interval from configuration with defensive fallback

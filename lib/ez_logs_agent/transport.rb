@@ -49,7 +49,13 @@ module EzLogsAgent
         result = [[]]
         size = 0
         events.each do |event|
-          bytes = JSON.generate(event).bytesize
+          # An event JSON can't encode is dropped alone, never the whole post with it.
+          bytes = begin
+            JSON.generate(event).bytesize
+          rescue StandardError, JSON::GeneratorError => e
+            Logger.debug("[Transport] dropped an event JSON can't encode: #{e.class}")
+            next
+          end
           if size + bytes > MAX_BATCH_BYTES && result.last.any?
             result << []
             size = 0
@@ -57,9 +63,9 @@ module EzLogsAgent
           result.last << event
           size += bytes + 1
         end
-        result
+        result.reject(&:empty?)
       rescue StandardError
-        [events]
+        []
       end
 
       private

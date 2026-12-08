@@ -126,6 +126,10 @@ module EzLogsAgent
         return unless correlation_id && started
         return if telemetry_export?(method, path)
 
+        # At most MAX_PER_ACTION calls per action are kept, counted here, as each is made: a job of
+        # 100,000 API calls never pushes the buffer's other events out.
+        return unless count!(correlation_id)
+
         Buffer.push(Pending.new(correlation_id, Time.now.utc, (((finished_at || clock) - started) * 1000).round, "http",
                                 host.to_s, method.to_s.upcase, path.to_s, status.to_i, error&.class&.name, nil,
                                 port, EzLogsAgent::Correlation.job_run))
@@ -136,16 +140,18 @@ module EzLogsAgent
       def record_email(correlation_id, started, host, mailer, error = nil)
         return unless correlation_id && started
 
+        # At most MAX_PER_ACTION calls per action are kept, counted here, as each is made: a job of
+        # 100,000 API calls never pushes the buffer's other events out.
+        return unless count!(correlation_id)
+
         Buffer.push(Pending.new(correlation_id, Time.now.utc, ((clock - started) * 1000).round, "email",
                                 host.to_s, nil, nil, nil, error&.class&.name, mailer.to_s, nil, EzLogsAgent::Correlation.job_run))
       rescue StandardError
         nil
       end
 
-      # The wire event, built on the flush thread. nil past the per-action cap.
+      # The wire event, built on the flush thread (the per-action cap was applied when it was pushed).
       def build(pending)
-        return nil unless count!(pending.correlation_id)
-
         data = { kind: pending.kind }
         domain = domain_of(pending.host)
         data[:host] = domain unless domain.empty?
@@ -258,7 +264,7 @@ module EzLogsAgent
         false
       end
 
-      # At most MAX_PER_ACTION calls per action. Flush thread only; forgets old actions.
+      # At most MAX_PER_ACTION calls per action, counted as calls are made; forgets old actions.
       def count!(correlation_id)
         @per_action_lock.synchronize do
           @per_action.clear if @per_action.size > 2_000

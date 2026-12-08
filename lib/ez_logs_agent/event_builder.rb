@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "date"
+
 require "time"
 
 module EzLogsAgent
@@ -107,6 +109,7 @@ module EzLogsAgent
     end
 
     MAX_STRING = 4_096
+    MAX_KEYS = 500
 
     # Strings over 4 KB keep their start and say how long they were, then are value-shape masked
     # (string keys too); anything nested deeper than 8 levels becomes "[Object]", never sent unmasked.
@@ -117,15 +120,34 @@ module EzLogsAgent
       when Hash
         return "[Object]" if depth > 8
 
-        value.each_with_object({}) do |(k, v), out|
-          out[k.is_a?(String) ? Sanitizer.unique_key(out, Sanitizer.scrub_text(k)) : k] = cap_strings(v, depth + 1)
+        counts = {}
+        out = {}
+        value.each do |k, v|
+          # At most MAX_KEYS keys per object: a body or a row with thousands stays a bounded event.
+          if out.size >= MAX_KEYS
+            out["[#{value.size - MAX_KEYS} more]"] = "[Object]"
+            break
+          end
+          out[k.is_a?(String) ? Sanitizer.unique_key(out, Sanitizer.scrub_text(k), counts) : k] = cap_strings(v, depth + 1)
         end
+        out
       when Array
         return "[Object]" if depth > 8
 
         value.map { |v| cap_strings(v, depth + 1) }
-      else
+      when Float
+        # Postgres 'infinity' timestamps and NaN reach us as floats JSON can't encode.
+        value.finite? ? value : value.to_s
+      when Numeric, true, false, nil
         value
+      when Symbol
+        value.to_s
+      when Time, Date
+        value.respond_to?(:iso8601) ? value.iso8601 : value.to_s
+      else
+        # Anything else (a record an app keeps in RequestStore, an object of its own): never
+        # serialized as it is (its to_json may hold every attribute).
+        "[Object]"
       end
     end
 

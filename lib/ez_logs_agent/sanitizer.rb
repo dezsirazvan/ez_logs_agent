@@ -87,6 +87,11 @@ module EzLogsAgent
     AUTH_CREDENTIAL = Regexp.new("#{SECRET_START}(Bearer|Basic)[#{WS}]++([\\w.~+/=-]+)", Regexp::IGNORECASE)
     CARD_NUMBER = /(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/
     MASK = "[FILTERED]"
+    # Any of the shapes scrub_text masks, in one scan: a text that matches none is returned as it was
+    # (as a copy). Exact: every pattern below is also in this union.
+    SCRUB_PREFILTER = Regexp.union(
+      %r{://}, ENCODED_SCHEME, RELATIVE_PATH, *SECRET_TEXT_PATTERNS, JWT_RUN, SK_RUN, AUTH_CREDENTIAL, CARD_NUMBER
+    )
 
     # A mailer job whose method has a secret word (Devise's "reset_password_instructions",
     # "confirmation_instructions", "unlock_instructions"): its positional strings are masked (the token
@@ -112,18 +117,28 @@ module EzLogsAgent
       def scrub_text(value, segments: true)
         return value unless value.is_a?(String)
 
-        cut = segments ? method(:mask_segments) : :itself.to_proc
+        return value.frozen? ? value : value.dup unless value.match?(SCRUB_PREFILTER)
+
+        # Every pattern is tried with match? first: a gsub that finds nothing returns the same text,
+        # so the result is the same, without the copies and match data (most values match none).
+        cut = segments ? ->(part) { mask_segments(part) } : ->(part) { part }
         out = value
         out = out.gsub(URL) { "#{Regexp.last_match(1)}#{cut.call(Regexp.last_match(2))}" } if out.include?("://")
         out = out.gsub(ENCODED_URL) { "#{Regexp.last_match(1)}#{cut.call(Regexp.last_match(2))}" } if out.match?(ENCODED_SCHEME)
         out = cut.call(out[/\A[^?#]*/]) if out.match?(RELATIVE_PATH)
-        out = SECRET_TEXT_PATTERNS.reduce(out) { |text, pattern| text.gsub(pattern, MASK) }
-        out = out.gsub(JWT_RUN) { |run| jwt?(run) ? MASK : run }
-        out = out.gsub(SK_RUN) { |run| run.length >= 19 && run.match?(/\d/) ? MASK : run }
-        out = out.gsub(AUTH_CREDENTIAL) do
-          match = Regexp.last_match
-          credential?(match[1], match[2]) ? "#{match[1]} #{MASK}" : match[0]
+        out = SECRET_TEXT_PATTERNS.reduce(out) { |text, pattern| text.match?(pattern) ? text.gsub(pattern, MASK) : text }
+        out = out.gsub(JWT_RUN) { |run| jwt?(run) ? MASK : run } if out.match?(JWT_RUN)
+        out = out.gsub(SK_RUN) { |run| run.length >= 19 && run.match?(/\d/) ? MASK : run } if out.match?(SK_RUN)
+        if out.match?(AUTH_CREDENTIAL)
+          out = out.gsub(AUTH_CREDENTIAL) do
+            match = Regexp.last_match
+            credential?(match[1], match[2]) ? "#{match[1]} #{MASK}" : match[0]
+          end
         end
+        # The event never shares the app's own (mutable) string: a later in-place change in the app
+        # must not change what is sent.
+        return out.equal?(value) && !value.frozen? ? value.dup : out unless out.match?(CARD_NUMBER)
+
         out.gsub(CARD_NUMBER) do |match|
           digits = match.delete(" -")
           [15, 16].include?(digits.length) && luhn?(digits) ? MASK : match
@@ -145,11 +160,14 @@ module EzLogsAgent
       end
 
       # A hash key masked like a value; two keys masked alike both stay ("[FILTERED]", "[FILTERED] 2").
-      def unique_key(taken, key)
+      # `counts` (one Hash per object being built) remembers the last number used per key, so many
+      # keys masked alike cost linear time, never a rescan from 2 for each (attacker-shaped bodies).
+      def unique_key(taken, key, counts = nil)
         return key unless taken.key?(key)
 
-        n = 2
+        n = counts ? (counts[key] || 1) + 1 : 2
         n += 1 while taken.key?("#{key} #{n}")
+        counts[key] = n if counts
         "#{key} #{n}"
       end
 
@@ -299,6 +317,15 @@ module EzLogsAgent
         result
       end
 
+      def mask_preview_item(item)
+        return item unless item.is_a?(String)
+        return MASK if item.match?(GENERATED_TOKEN) || item.match?(HEX_TOKEN)
+
+        EzLogsAgent::PersonalFields.mask_text(scrub_text(item))
+      rescue StandardError
+        MASK
+      end
+
       def sanitize_array_value(array, depth)
         return [] if array.empty?
 
@@ -308,7 +335,9 @@ module EzLogsAgent
           if array.size <= MAX_ARRAY_DISPLAY_SIZE
             array
           else
-            preview = array.first(MAX_ARRAY_DISPLAY_SIZE)
+            # Each value masked before it becomes text: once inside the preview string, an anchored
+            # check (a generated token, a hex secret) can no longer see it.
+            preview = array.first(MAX_ARRAY_DISPLAY_SIZE).map { |item| mask_preview_item(item) }
             "#{preview}... (#{array.size} total)"
           end
         else

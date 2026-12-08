@@ -11,7 +11,13 @@ module EzLogsAgent
     # Past this many waiting changes in one transaction (an import), the rest go out at once: memory
     # stays bounded, and a rollback of such a run is rare.
     MAX_WAITING = 10_000
+    # And past this many waiting in the whole process (25 Sidekiq threads each in a long import), the
+    # same: sent at once, never held. Bounded memory whatever the concurrency.
+    MAX_WAITING_PROCESS = 50_000
     COUNTS = ObjectSpace::WeakMap.new
+    ROLLBACK_HOOKED = ObjectSpace::WeakMap.new
+    @process_waiting = 0
+    @process_lock = Mutex.new
 
     module_function
 
@@ -44,18 +50,47 @@ module EzLogsAgent
 
     # Runs inside the app's commit: never raises into it.
     def release(event)
+      process_released(1)
       EzLogsAgent::Buffer.push(event)
     rescue StandardError => e
-      EzLogsAgent::Logger.error("[Transactional] release failed: #{e.class} - #{e.message}")
+      EzLogsAgent::Logger.error("[Transactional] release failed: #{e.class}")
     end
 
-    # Counts a change waiting on this transaction; false once it holds MAX_WAITING.
+    # Counts a change waiting on this transaction; false once it holds MAX_WAITING, or the process
+    # holds MAX_WAITING_PROCESS.
     def waiting!(transaction)
       count = COUNTS[transaction].to_i
       return false if count >= MAX_WAITING
 
+      return false unless @process_lock.synchronize do
+        next false if @process_waiting >= MAX_WAITING_PROCESS
+
+        @process_waiting += 1
+        true
+      end
+
       COUNTS[transaction] = count + 1
+      hook_rollback(transaction)
       true
     end
+
+    # A rolled-back transaction's changes are never released: count them out of the process total.
+    def hook_rollback(transaction)
+      return if ROLLBACK_HOOKED[transaction] || !transaction.respond_to?(:after_rollback)
+
+      ROLLBACK_HOOKED[transaction] = true
+      transaction.after_rollback { EzLogsAgent::Transactional.process_released(COUNTS[transaction].to_i) }
+    rescue StandardError
+      nil
+    end
+
+    def process_released(count)
+      @process_lock.synchronize { @process_waiting = [@process_waiting - count, 0].max }
+    rescue StandardError
+      nil
+    end
+
+    # Test-only.
+    def process_waiting = @process_lock.synchronize { @process_waiting }
   end
 end

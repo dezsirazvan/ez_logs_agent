@@ -125,7 +125,7 @@ module EzLogsAgent
           @installed = true
           EzLogsAgent::Logger.debug("[DatabaseCapturer] Installed")
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] Installation failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] Installation failed: #{e.class}")
         end
 
         # Handles after_create callback
@@ -135,12 +135,14 @@ module EzLogsAgent
         def handle_create(model)
           return unless capture_enabled?
 
-          note_session_sign_in(model)
+          note_session_sign_in(model) # a sessions table is excluded, its sign-in still counts
+          return ::EzLogsAgent::RenderedTemplate.wrote_rows! if table_excluded?(model) # never read an excluded row
+
           context = extract_initial_attributes(model) || {}
           context[:display_name] = resolve_display_name(model)
           capture_event(model, "create", context: context.presence)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_create failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_create failed: #{e.class}")
         end
 
         # Handles after_update callback
@@ -149,12 +151,13 @@ module EzLogsAgent
         # @return [void]
         def handle_update(model)
           return unless capture_enabled?
+          return ::EzLogsAgent::RenderedTemplate.wrote_rows! if table_excluded?(model) # never read an excluded row
 
           context = extract_change_context(model) || {}
           context[:display_name] = resolve_display_name(model)
           capture_event(model, "update", context: context.presence)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_update failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_update failed: #{e.class}")
         end
 
         # Handles after_destroy callback
@@ -163,11 +166,12 @@ module EzLogsAgent
         # @return [void]
         def handle_destroy(model)
           return unless capture_enabled?
+          return ::EzLogsAgent::RenderedTemplate.wrote_rows! if table_excluded?(model) # never read an excluded row
 
           context = { display_name: resolve_display_name(model) }
           capture_event(model, "destroy", context: context.presence)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_destroy failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_destroy failed: #{e.class}")
         end
 
         # update_columns / update_column: no callbacks run, so the change is built from the values
@@ -186,7 +190,7 @@ module EzLogsAgent
           context[:display_name] = resolve_display_name(model)
           capture_outside_callbacks(model, "update", context.compact)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_columns_update failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_columns_update failed: #{e.class}")
         end
 
         # record.delete: no callbacks run.
@@ -202,7 +206,7 @@ module EzLogsAgent
 
           capture_outside_callbacks(model, "destroy", { display_name: resolve_display_name(model) }.compact)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_delete failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] handle_delete failed: #{e.class}")
         end
 
         private
@@ -285,7 +289,7 @@ module EzLogsAgent
 
           EzLogsAgent::Transactional.push_for(model.class, event)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] capture_event failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] capture_event failed: #{e.class}")
         end
 
         # Extracts resource_ids from model
@@ -323,6 +327,20 @@ module EzLogsAgent
           klass.respond_to?(:model_name) ? klass.model_name.singular : klass.name.to_s.underscore.tr("/", "_")
         end
 
+        METHOD_NAMES_PER_ACTION = 50
+
+        # True for the first METHOD_NAMES_PER_ACTION rows named in the current action (per thread);
+        # outside any action, per second.
+        def method_names_allowed?
+          key = EzLogsAgent::Correlation.current || "none:#{Process.clock_gettime(Process::CLOCK_MONOTONIC).to_i}"
+          state = Thread.current[:ezlogs_method_names]
+          state = Thread.current[:ezlogs_method_names] = [key, 0] if state.nil? || state[0] != key
+          state[1] += 1
+          state[1] <= METHOD_NAMES_PER_ACTION
+        rescue StandardError
+          false
+        end
+
         def resolve_display_name(model)
           # A row of a list of phones or addresses would be named by the number or the street.
           return nil if personal_table_name(model)
@@ -341,10 +359,19 @@ module EzLogsAgent
           # Fallback chain, the same as ezlogs-nextjs and the Supabase install:
           # name → title → number → label → <model>_number (Billing::Invoice: "billing_invoice_number",
           # as its table billing_invoices reads on the server), never a secret-named one ("card_number").
+          # A column is read as stored; an app method of that name (a `name` built from first and last
+          # name) is called only for the first METHOD_NAMES_PER_ACTION rows of an action: a backfill of a
+          # million rows never runs the app's code (and its queries) once per row.
+          methods_allowed = method_names_allowed?
           [:name, :title, :number, :label, :"#{singular_name(model)}_number"].each do |attr|
-            next if EzLogsAgent::SensitivePatterns.match?(attr) || EzLogsAgent::PersonalFields.personal_key?(attr) || !model.respond_to?(attr)
+            next if EzLogsAgent::SensitivePatterns.match?(attr) || EzLogsAgent::PersonalFields.personal_key?(attr)
 
-            value = model.public_send(attr)
+            value =
+              if model.respond_to?(:has_attribute?) && model.has_attribute?(attr)
+                model.read_attribute(attr)
+              elsif methods_allowed && model.respond_to?(attr)
+                model.public_send(attr)
+              end
             return value.to_s if value.present?
           end
 
@@ -352,7 +379,7 @@ module EzLogsAgent
           # Frontend can show resource ID as fallback if needed
           nil
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] resolve_display_name failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] resolve_display_name failed: #{e.class}")
           nil
         end
 
@@ -383,7 +410,7 @@ module EzLogsAgent
           # Build context with all meaningful changes
           build_change_context(meaningful_changes, model)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] extract_change_context failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] extract_change_context failed: #{e.class}")
           nil
         end
 
@@ -420,7 +447,7 @@ module EzLogsAgent
 
           { initial_attributes: formatted_attrs }
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[DatabaseCapturer] extract_initial_attributes failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[DatabaseCapturer] extract_initial_attributes failed: #{e.class}")
           nil
         end
 

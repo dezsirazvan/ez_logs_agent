@@ -55,7 +55,7 @@ module EzLogsAgent
         :failure
       rescue => error
         # Defensive: if anything unexpected happens, log and return failure
-        log_error("[RetrySender] send failed with exception: #{error.class} - #{error.message}")
+        log_error("[RetrySender] send failed with exception: #{error.class}")
         :failure
       end
 
@@ -66,7 +66,7 @@ module EzLogsAgent
         Transport.send(events)
       rescue => error
         # Transport shouldn't raise, but be defensive
-        log_error("[RetrySender] Transport raised exception (attempt #{attempt}/#{max_attempts}): #{error.message}")
+        log_error("[RetrySender] Transport raised exception (attempt #{attempt}/#{max_attempts}): #{error.class}")
         :failure
       end
 
@@ -82,7 +82,7 @@ module EzLogsAgent
         sleep(delay)
       rescue => error
         # Defensive: if sleep fails somehow, continue anyway
-        log_error("[RetrySender] sleep failed: #{error.message}")
+        log_error("[RetrySender] sleep failed: #{error.class}")
       end
 
       # Get configured retry attempts, with fallback
@@ -97,7 +97,7 @@ module EzLogsAgent
         attempts
       rescue => error
         # Defensive: if configuration fails, use default
-        log_error("[RetrySender] Failed to read retry_attempts configuration: #{error.message}")
+        log_error("[RetrySender] Failed to read retry_attempts configuration: #{error.class}")
         3
       end
 

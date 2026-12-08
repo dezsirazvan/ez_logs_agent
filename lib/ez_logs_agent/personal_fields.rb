@@ -49,7 +49,35 @@ module EzLogsAgent
          .downcase.split(/[^a-z0-9]+/).reject(&:empty?)
     end
 
+    # personal_key? and personal_table? are pure functions of a name, asked for every key of every
+    # event: remembered per name (bounded).
+    MEMO_MAX = 4_096
+    MEMO_KEY_MAX = 256
+    @memo_key = {}
+    @memo_table = {}
+
     def personal_key?(key)
+      memo(@memo_key, key) { computed_personal_key?(key) }
+    end
+
+    def personal_table?(table)
+      memo(@memo_table, table) { computed_personal_table?(table) }
+    end
+
+    def memo(store, name)
+      text = name.to_s
+      known = store[text]
+      return known unless known.nil?
+
+      result = yield
+      return result if text.length > MEMO_KEY_MAX # a long key is someone's text, not a name
+
+      store.clear if store.size >= MEMO_MAX
+      store[text.frozen? ? text : text.dup.freeze] = result
+      result
+    end
+
+    def computed_personal_key?(key)
       w = words(key)
       return false if w.empty?
 
@@ -67,7 +95,7 @@ module EzLogsAgent
 
     # A model or table that is a list of phones, addresses or IPs ("user_addresses", "PhoneNumber",
     # "Customer::Address"), not one that only mentions one ("phone_calls", "address_books").
-    def personal_table?(table)
+    def computed_personal_table?(table)
       w = words(table)
       return false if w.empty?
 
@@ -110,7 +138,11 @@ module EzLogsAgent
     MAX_SCANNED = 65_536
 
     def mask_text(value)
-      return value unless value.is_a?(String) && value.length <= MAX_SCANNED && value.match?(/\d/)
+      return value unless value.is_a?(String)
+      # A long text: its start is masked (an event keeps only its first 4 KB, EventBuilder::MAX_STRING),
+      # the rest, never sent, is not scanned.
+      return "#{mask_text(value[0, MAX_SCANNED])}#{value[MAX_SCANNED..]}" if value.length > MAX_SCANNED
+      return value unless value.match?(/\d/)
 
       value.gsub(INTL_PHONE) { |m| m.count("0-9").between?(8, 15) ? MASK : m }
            .gsub(IPV4) { |m| ip?(m) ? MASK : m }

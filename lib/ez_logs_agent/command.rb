@@ -48,7 +48,7 @@ module EzLogsAgent
         RequestStore.store[ACTOR_KEY] = { id: actor_id.to_s[0, 200], label: label.to_s[0, 200], kind: "system" }
         true
       rescue StandardError => e
-        EzLogsAgent::Logger.debug("[Command] start failed: #{e.message}")
+        EzLogsAgent::Logger.debug("[Command] start failed: #{e.class}")
         false
       end
 
@@ -59,7 +59,7 @@ module EzLogsAgent
         RequestStore.store.delete(JOB_COUNT_KEY)
         EzLogsAgent::Correlation.clear
       rescue StandardError => e
-        EzLogsAgent::Logger.debug("[Command] finish failed: #{e.message}")
+        EzLogsAgent::Logger.debug("[Command] finish failed: #{e.class}")
       end
 
       # The correlation id a database event or a job enqueue (job: true) takes now: the current one,
@@ -140,7 +140,7 @@ module EzLogsAgent
           ::IRB::Context.prepend(IrbLine) unless ::IRB::Context < IrbLine
         end
       rescue StandardError, LoadError => e
-        EzLogsAgent::Logger.debug("[Command] console hook not installed: #{e.message}")
+        EzLogsAgent::Logger.debug("[Command] console hook not installed: #{e.class}")
       end
 
       def start_console_line
@@ -168,7 +168,7 @@ module EzLogsAgent
       def install_rake
         ::Rake::Task.prepend(RakeTask) if defined?(::Rake::Task) && !(::Rake::Task < RakeTask)
       rescue StandardError => e
-        EzLogsAgent::Logger.debug("[Command] rake hook not installed: #{e.message}")
+        EzLogsAgent::Logger.debug("[Command] rake hook not installed: #{e.class}")
       end
     end
 

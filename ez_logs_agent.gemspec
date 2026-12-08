@@ -32,6 +32,9 @@ Gem::Specification.new do |spec|
   spec.require_paths = ["lib"]
 
   spec.add_dependency "request_store", "~> 1.5"
+  # Rails 7.0+ (README): older Rails has no ActiveSupport::ForkTracker, so a forking server's workers
+  # would never send their events. Bundler says so at install instead.
+  spec.add_dependency "railties", ">= 7.0"
 
   spec.add_development_dependency "rspec", "~> 3.12"
   spec.add_development_dependency "webmock", "~> 3.18"

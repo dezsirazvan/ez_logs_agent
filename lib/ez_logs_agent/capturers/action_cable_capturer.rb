@@ -29,7 +29,7 @@ module EzLogsAgent
 
         ::ActionCable::Channel::Base.prepend(ChannelAction)
       rescue StandardError => e
-        EzLogsAgent::Logger.error("[ActionCableCapturer] install failed: #{e.class} - #{e.message}")
+        EzLogsAgent::Logger.error("[ActionCableCapturer] install failed: #{e.class}")
       end
 
       # @return [Boolean] whether this call started the action's scope
@@ -46,7 +46,7 @@ module EzLogsAgent
         store[ACTOR_KEY] = actor if actor
         true
       rescue StandardError => e
-        EzLogsAgent::Logger.debug("[ActionCableCapturer] start failed: #{e.message}")
+        EzLogsAgent::Logger.debug("[ActionCableCapturer] start failed: #{e.class}")
         false
       end
 

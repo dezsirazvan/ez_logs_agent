@@ -641,34 +641,35 @@ config.actor_from_request = ->(env, controller) {
 
 ## Safety Guarantees
 
-The agent is designed to be **invisible** to your application. It will never be the reason your app fails.
+The agent is designed to be **invisible** to your application, whatever its size. Measured and audited
+(load test and full audit, December 2026).
 
-### Non-Blocking Operation
+### Never in your way
 
-- **Never raises exceptions** to the host application
-- **Never blocks** HTTP requests or background jobs
-- **Sends asynchronously** via a background thread
-- **Fails gracefully** if the server is unreachable
+- **Never raises** into your app, and never changes what it answers: your exceptions pass through unchanged,
+  and the actor hook, run after the response, sees a controller whose `current_user` answers only a user
+  the request already knows (it never authenticates, signs anyone in or throws `:warden`).
+- **Sends from a background thread**: a request never waits for EZLogs. The capture itself (reading the
+  request's parameters, masking them, building events) runs in the request: about 0.5 ms for a typical
+  write that records three events (one request, two row changes), in a load test.
+- **Linear and bounded** whatever the app sends: request bodies read up to 64 KB, at most 500 keys per
+  object and 1,000 filter values of a bulk statement, strings cut at 4 KB, at most 50 outside calls per
+  action, at most 50,000 changes waiting on transactions per process.
 
-### Buffer Overflow Protection
+### When EZLogs is unreachable
 
-- **Drops oldest events** when buffer is full (controlled by `buffer_size`)
-- **Never crashes** from memory pressure
-- **Logs warnings** when buffer approaches capacity
+- Each batch is tried up to 4 times (0.5, 1 and 2 seconds apart), then dropped; a batch EZLogs refuses is
+  dropped at once. Events from that time are lost; your app keeps working.
+- The buffer holds up to `buffer_size` events (10,000); when full, the oldest are dropped.
+- A repeated warning or error is written once a minute with a count, never once per event.
 
-### Network Failure Handling
+### Shutdown
 
-- **Retries with exponential backoff** (controlled by `retry_attempts`)
-- **Gives up gracefully** after max retries
-- **Your application continues normally** if EZLogs Server is down
+- Remaining events are sent when the process exits, for at most about 5 seconds, and an error there never
+  becomes the process's exit status. A Resque child sends its job's events when the job ends.
 
-### Graceful Shutdown
-
-- **Flushes remaining events** when Rails shuts down
-- **Waits briefly** for final send (non-blocking)
-- **Never prevents** application shutdown
-
-**Design principle:** Your application's reliability is more important than capturing every event. EZLogs is best-effort, not guaranteed delivery.
+**Design principle:** Your application's reliability is more important than capturing every event. EZLogs
+is best-effort, not guaranteed delivery.
 
 ---
 
@@ -939,10 +940,10 @@ config.send_interval = 1
 
 **Symptoms:** Concerned about memory usage or application performance.
 
-**The agent is designed to be lightweight:**
-- **Memory:** ~1-2MB for default buffer (10,000 events)
-- **CPU:** Negligible (background thread does all work)
-- **Latency:** Zero added to requests (capture is asynchronous)
+**Measured (load test, December 2026, Puma 2 workers × 5 threads, a write that records three events):**
+- **Latency:** about 0.5 ms of capture work per such request, in the request (sending is in the background).
+- **Memory:** the buffer holds up to 10,000 events (bounded); a process's total grew by tens of MB in the test.
+- **Bulk work:** `insert_all` of 10,000 rows: about 1% slower.
 
 **If you experience issues:**
 

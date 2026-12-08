@@ -50,11 +50,23 @@ module EzLogsAgent
         nil
       end
 
-      # The host a Rack request was made to (Rack reads Host and X-Forwarded-Host, without the port).
+      # The host a Rack request was made to (Rack reads Host and X-Forwarded-Host, without the port),
+      # learned only when Rails' host authorization (config.hosts) admitted it: without it, Host is
+      # whatever a client sends, and a request with `Host: api.stripe.com` would make the app's calls
+      # to Stripe carry the header. The app's own settings name its hosts in any case (settings_hosts).
       def note_request(env)
+        return unless host_authorization?
+
         note(Rack::Request.new(env).host)
       rescue StandardError
         nil
+      end
+
+      def host_authorization?
+        defined?(::Rails) && ::Rails.respond_to?(:application) && ::Rails.application &&
+          (config = ::Rails.application.config).respond_to?(:hosts) && Array(config.hosts).any?
+      rescue StandardError
+        false
       end
 
       def reset!
@@ -94,9 +106,14 @@ module EzLogsAgent
             mailer = ::Rails.application.config.respond_to?(:action_mailer) ? ::Rails.application.config.action_mailer : nil
             options << mailer.default_url_options if mailer.respond_to?(:default_url_options)
           end
-          options.filter_map { |o| o.is_a?(Hash) ? (o[:host] || o["host"]) : nil }
-                 .map { |h| normalize(h.to_s.sub(%r{\A\w+://}, "").split(%r{[/:]}).first) }
-                 .reject { |h| h.empty? || internal?(h) }
+          named = options.filter_map { |o| o.is_a?(Hash) ? (o[:host] || o["host"]) : nil }
+          # config.hosts: the names the app answers on ("app.example.com", ".example.com" for its subdomains).
+          if defined?(::Rails) && ::Rails.respond_to?(:application) && ::Rails.application
+            config = ::Rails.application.config
+            named += Array(config.respond_to?(:hosts) ? config.hosts : nil).grep(String).map { |h| h.delete_prefix(".") }
+          end
+          named.map { |h| normalize(h.to_s.sub(%r{\A\w+://}, "").split(%r{[/:]}).first) }
+               .reject { |h| h.empty? || internal?(h) }
         end
         booted = defined?(::Rails) && ::Rails.respond_to?(:application) && ::Rails.application&.initialized?
         booted ? (@settings_hosts = hosts) : hosts

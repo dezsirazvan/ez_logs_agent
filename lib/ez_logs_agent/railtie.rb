@@ -115,8 +115,8 @@ module EzLogsAgent
       begin
         EzLogsAgent::FlushScheduler.stop
         EzLogsAgent::Logger.debug("[Railtie] Agent stopped")
-      rescue StandardError => e
-        EzLogsAgent::Logger.error("[Railtie] Failed to stop: #{e.class} - #{e.message}")
+      rescue Exception => e # rubocop:disable Lint/RescueException -- never the process's exit status
+        EzLogsAgent::Logger.error("[Railtie] Failed to stop: #{e.class}")
       end
     end
 

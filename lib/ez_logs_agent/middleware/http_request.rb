@@ -86,27 +86,148 @@ module EzLogsAgent
           env["PATH_INFO"].to_s.match?(SIGN_OUT_PATH)
       end
 
-      # The app's controller as its actor hook sees it, with current_user (and current_<scope>) answering
-      # the signed-out user: everything else goes to the real controller.
-      class SignedOutController < BasicObject
-        # current_<scope> answers for the signed-out scope; current_user only when that scope is the
-        # default one (signing out an admin never makes the admin read as a user).
-        def initialize(controller, user, scope, default_scope = nil)
+      # The app's controller as its actor hook sees it. With Warden (Devise), current_user and
+      # current_<scope> answer only a user the request already knows: the one the app resolved
+      # (@current_user / @current_<scope>), else the session's, read without Warden's callbacks.
+      # They never authenticate: after the response, signing someone in (rememberable), writing
+      # trackable stamps, extending a timeout or a `throw :warden` would change the app's request.
+      # After a sign-out they answer the user Warden signed out. `send`, `public_send` and `try` go
+      # through the same answers. Everything else goes to the real controller, whose own Warden
+      # readers answer the same way while the hook runs (guard), so an app method that calls
+      # current_user itself never authenticates either.
+      class HookController < BasicObject
+        def initialize(controller, warden, signed_out: nil)
           @controller = controller
-          @user = user
-          @readers = [:"current_#{scope || 'user'}"]
-          @readers << :current_user if scope.nil? || scope.to_s == (default_scope || :user).to_s
+          @warden = warden
+          @signed_out = signed_out # [user, scope, default_scope]
         end
 
-        def respond_to?(name, include_all = false) = @readers.include?(name) || @controller.respond_to?(name, include_all)
+        def respond_to?(name, include_all = false) = !reader_scope(name).nil? || @controller.respond_to?(name, include_all)
 
-        def method_missing(name, *args, &block)
-          return @user if @readers.include?(name) && args.empty?
+        def respond_to_missing?(name, include_all = false) = respond_to?(name, include_all)
+
+        def send(name, *args, &block) = dispatch(name, args, block)
+
+        def public_send(name, *args, &block) = dispatch(name, args, block)
+
+        def method_missing(name, *args, &block) = dispatch(name, args, block)
+
+        private
+
+        def dispatch(name, args, block)
+          scope = reader_scope(name)
+          return answer(scope) if scope && args.empty?
+          # `controller.try(:current_user)`: the same reader, never the app's own call into Warden.
+          if (name == :try || name == :try!) && args.length == 1 && block.nil? && (scope = reader_scope(args.first))
+            return answer(scope)
+          end
 
           @controller.__send__(name, *args, &block)
         end
 
-        def respond_to_missing?(name, include_all = false) = respond_to?(name, include_all)
+        # The sign-in readers Warden answers: current_<scope> for a Devise scope (current_user,
+        # current_admin), or current_user alone without Devise. Any other current_* (an app's
+        # current_tenant, current_account) is the app's own method, forwarded untouched.
+        def reader_scope(name)
+          match = /\Acurrent_([a-z_]+)\z/.match(name.to_s)
+          return nil unless match
+
+          scope = match[1].to_sym
+          known = if defined?(::Devise) && ::Devise.respond_to?(:mappings)
+                    ::Devise.mappings.key?(scope)
+                  else
+                    scope == :user
+                  end
+          known ? scope : nil
+        rescue ::StandardError
+          nil
+        end
+
+        # One answer per scope: the controller's guarded reader when guard set one (it remembers it).
+        def answer(scope)
+          reader = :"current_#{scope}"
+          return @controller.__send__(reader) if @guarded&.include?(reader)
+
+          resolved_user(scope)
+        end
+
+        def guarded=(readers)
+          @guarded = readers
+        end
+
+        # app_reader: the app's own reader method, when the controller's is guarded (guard).
+        def resolved_user(scope, app_reader = nil)
+          if @signed_out
+            user, out_scope, default_scope = @signed_out
+            same = scope == (out_scope || :user).to_sym ||
+                   (scope == :user && (out_scope.nil? || out_scope.to_s == (default_scope || :user).to_s))
+            return same ? user : nil
+          end
+          # The app resolved it this request (Devise memoizes @current_<scope>): its own reader
+          # then only returns that, with the app's semantics (an impersonation gem's override).
+          reader = :"current_#{scope}"
+          if @controller.instance_variable_defined?(:"@#{reader}") && @controller.respond_to?(reader, true)
+            return app_reader ? app_reader.call : @controller.__send__(reader)
+          end
+
+          @warden.user(scope: scope, run_callbacks: false)
+        rescue ::StandardError
+          nil
+        end
+
+        public
+
+        # Runs the block with the hook's view of the controller, and with the real controller's
+        # Warden readers answering the same way for as long as the block runs: an app method that
+        # calls current_user itself (a devise_group reader such as current_blogger, an app's
+        # current_account = current_user&.account, user_signed_in?) never authenticates either.
+        # Each reader is resolved on first use, once; the controller is restored afterwards.
+        def self.guard(controller, warden, signed_out: nil)
+          seen = new(controller, warden, signed_out: signed_out)
+          guarded = []
+          begin
+            seen.__send__(:reader_scopes).each do |scope|
+              reader = :"current_#{scope}"
+              next unless controller.respond_to?(reader, true)
+              next if controller.singleton_methods(false).include?(reader)
+
+              app_reader = controller.method(reader)
+              resolved = false
+              value = nil
+              controller.define_singleton_method(reader) do
+                unless resolved
+                  resolved = true
+                  value = seen.__send__(:resolved_user, scope, app_reader)
+                end
+                value
+              end
+              guarded << reader
+            end
+          rescue ::StandardError
+            nil # the proxy alone still answers the hook's own calls
+          end
+          seen.__send__(:guarded=, guarded)
+          yield seen
+        ensure
+          guarded&.each do |reader|
+            controller.singleton_class.__send__(:remove_method, reader)
+          rescue ::StandardError
+            nil
+          end
+        end
+
+        private
+
+        # Every scope whose reader is Warden's: Devise's mappings, or :user without Devise.
+        def reader_scopes
+          if defined?(::Devise) && ::Devise.respond_to?(:mappings)
+            ::Devise.mappings.keys.map(&:to_sym)
+          else
+            [:user]
+          end
+        rescue ::StandardError
+          [:user]
+        end
       end
 
       # Rack interface: call(env)
@@ -223,7 +344,7 @@ module EzLogsAgent
         return false unless capture_enabled?
         true
       rescue => e
-        log_error("should_capture? failed: #{e.message}")
+        log_error("should_capture? failed: #{e.class}")
         false # Fail closed: don't capture if decision logic crashes
       end
 
@@ -257,7 +378,7 @@ module EzLogsAgent
 
         false
       rescue => e
-        log_error("excluded_path? failed: #{e.message}")
+        log_error("excluded_path? failed: #{e.class}")
         false # Defensive: don't exclude if check fails
       end
 
@@ -303,7 +424,7 @@ module EzLogsAgent
         # Check if path ends with any excluded extension
         extensions.any? { |ext| path.end_with?(ext) }
       rescue => e
-        log_error("excluded_extension? failed: #{e.message}")
+        log_error("excluded_extension? failed: #{e.class}")
         false
       end
 
@@ -339,7 +460,7 @@ module EzLogsAgent
         EzLogsAgent::Buffer.push(event) if event
       rescue => e
         # NEVER crash host app, even if event capture fails
-        log_error("capture_event failed: #{e.message}")
+        log_error("capture_event failed: #{e.class}")
       end
 
       # Build Event hash via EventBuilder
@@ -379,7 +500,7 @@ module EzLogsAgent
           timestamp: timestamp
         )
       rescue => e
-        log_error("build_event failed: #{e.message}")
+        log_error("build_event failed: #{e.class}")
         nil # Return nil if event construction fails
       end
 
@@ -427,7 +548,7 @@ module EzLogsAgent
         base_data[:signed_out] = true if defined?(RequestStore) && RequestStore.store[SIGNED_OUT_KEY]
         base_data.compact # Remove nil values
       rescue => e
-        log_error("extract_source_data failed: #{e.message}")
+        log_error("extract_source_data failed: #{e.class}")
         {} # Return empty hash if extraction fails
       end
 
@@ -525,10 +646,10 @@ module EzLogsAgent
           graphql_field: EzLogsAgent::GraphqlRootField.of(query_string, parsed["operationName"])
         }.compact
       rescue JSON::ParserError => e
-        log_error("extract_graphql_metadata JSON parse failed: #{e.message}")
+        log_error("extract_graphql_metadata JSON parse failed: #{e.class}")
         nil
       rescue => e
-        log_error("extract_graphql_metadata failed: #{e.message}")
+        log_error("extract_graphql_metadata failed: #{e.class}")
         nil
       end
 
@@ -557,7 +678,7 @@ module EzLogsAgent
           extract_body_params(env)
         end
       rescue => e
-        log_error("extract_rest_params failed: #{e.message}")
+        log_error("extract_rest_params failed: #{e.class}")
         nil
       end
 
@@ -574,7 +695,7 @@ module EzLogsAgent
 
         sanitize_rest_params(params)
       rescue => e
-        log_error("extract_query_string_params failed: #{e.message}")
+        log_error("extract_query_string_params failed: #{e.class}")
         nil
       end
 
@@ -598,7 +719,7 @@ module EzLogsAgent
 
         nil
       rescue => e
-        log_error("extract_body_params failed: #{e.message}")
+        log_error("extract_body_params failed: #{e.class}")
         nil
       end
 
@@ -615,7 +736,7 @@ module EzLogsAgent
         params = params.except("controller", "action", "format", "authenticity_token", "_method")
         params.empty? ? nil : params
       rescue => e
-        log_error("extract_rack_form_params failed: #{e.message}")
+        log_error("extract_rack_form_params failed: #{e.class}")
         nil
       end
 
@@ -632,10 +753,10 @@ module EzLogsAgent
         parsed = JSON.parse(body)
         parsed.is_a?(Hash) ? parsed : nil
       rescue JSON::ParserError => e
-        log_error("extract_json_body_params JSON parse failed: #{e.message}")
+        log_error("extract_json_body_params JSON parse failed: #{e.class}")
         nil
       rescue => e
-        log_error("extract_json_body_params failed: #{e.message}")
+        log_error("extract_json_body_params failed: #{e.class}")
         nil
       end
 
@@ -648,7 +769,7 @@ module EzLogsAgent
 
         parameter_filter_for(filters).filter(params)
       rescue LoadError, StandardError => e
-        log_error("host_filtered failed: #{e.message}")
+        log_error("host_filtered failed: #{e.class}")
         nil # never send params the app's filter could not be applied to
       end
 
@@ -676,7 +797,7 @@ module EzLogsAgent
           result[key] = EzLogsAgent::Sanitizer.mask_generated_tokens(sanitize_variable_value(key, value), key)
         end
       rescue => e
-        log_error("sanitize_rest_params failed: #{e.message}")
+        log_error("sanitize_rest_params failed: #{e.class}")
         nil
       end
 
@@ -700,13 +821,14 @@ module EzLogsAgent
       def graphql_request?(env)
         env["REQUEST_METHOD"] == "POST" && graphql_path?(env["PATH_INFO"])
       rescue => e
-        log_error("graphql_request? failed: #{e.message}")
+        log_error("graphql_request? failed: #{e.class}")
         false
       end
 
       # Maximum response body size to read for GraphQL error extraction (32KB)
       # GraphQL error responses are small JSON - if it's bigger, skip it
       MAX_GRAPHQL_RESPONSE_SIZE = 32 * 1024
+      MAX_REQUEST_BODY_BYTES = 64 * 1024
 
       # PARANOID-SAFE GraphQL error extraction
       #
@@ -874,7 +996,7 @@ module EzLogsAgent
         excluded = EzLogsAgent.configuration.all_excluded_graphql_operations
         excluded.any? { |pattern| graphql_operation_matches?(operation_name, pattern) }
       rescue => e
-        log_error("excluded_graphql_operation? failed: #{e.message}")
+        log_error("excluded_graphql_operation? failed: #{e.class}")
         false # Defensive: don't exclude if check fails
       end
 
@@ -898,13 +1020,16 @@ module EzLogsAgent
       def read_request_body(env)
         input = env["rack.input"]
         return nil unless input
+        # A body past MAX_REQUEST_BODY_BYTES (an upload, a bulk import) is not read for its fields:
+        # they are not business context worth its memory. Same limit as the Next.js agent.
+        return nil if env["CONTENT_LENGTH"].to_i > MAX_REQUEST_BODY_BYTES
 
-        # Read and rewind for downstream middleware/app
-        body = input.read
+        # Read at most one byte past the limit (a chunked body has no length), then rewind for the app.
+        body = input.read(MAX_REQUEST_BODY_BYTES + 1)
         input.rewind
-        body
+        body && body.bytesize > MAX_REQUEST_BODY_BYTES ? nil : body
       rescue => e
-        log_error("read_request_body failed: #{e.message}")
+        log_error("read_request_body failed: #{e.class}")
         nil
       end
 
@@ -928,7 +1053,7 @@ module EzLogsAgent
           nil
         end
       rescue => e
-        log_error("infer_operation_type failed: #{e.message}")
+        log_error("infer_operation_type failed: #{e.class}")
         nil
       end
 
@@ -957,7 +1082,7 @@ module EzLogsAgent
         # Can't determine from name alone
         nil
       rescue => e
-        log_error("infer_operation_type_from_name failed: #{e.message}")
+        log_error("infer_operation_type_from_name failed: #{e.class}")
         nil
       end
 
@@ -982,7 +1107,7 @@ module EzLogsAgent
         # No named operation found (anonymous query or shorthand syntax)
         nil
       rescue => e
-        log_error("extract_operation_name_from_query failed: #{e.message}")
+        log_error("extract_operation_name_from_query failed: #{e.class}")
         nil
       end
 
@@ -1000,7 +1125,7 @@ module EzLogsAgent
           result[key] = EzLogsAgent::Sanitizer.mask_generated_tokens(EzLogsAgent::Sanitizer.sanitize_value(key, value), key)
         end
       rescue => e
-        log_error("sanitize_graphql_variables failed: #{e.message}")
+        log_error("sanitize_graphql_variables failed: #{e.class}")
         nil
       end
 
@@ -1025,7 +1150,7 @@ module EzLogsAgent
 
         context.empty? ? nil : context
       rescue => e
-        log_error("extract_context failed: #{e.message}")
+        log_error("extract_context failed: #{e.class}")
         nil
       end
 
@@ -1043,11 +1168,16 @@ module EzLogsAgent
 
         hook_actor = nil
         if hook.respond_to?(:call)
-          hook_actor = hook.call(env, controller)
+          warden = env["warden"]
+          hook_actor = if warden && controller
+                         HookController.guard(controller, warden) { |seen| call_hook(hook, env, seen) }
+                       else
+                         call_hook(hook, env, controller)
+                       end
           # A sign-out cleared the person: ask the hook once more about the user Warden signed out.
           signed_out = RequestStore.store[SIGNED_OUT_KEY]
           if hook_actor.nil? && signed_out && controller
-            hook_actor = hook.call(env, SignedOutController.new(controller, *signed_out))
+            hook_actor = HookController.guard(controller, warden, signed_out: signed_out) { |seen| call_hook(hook, env, seen) }
           end
         end
 
@@ -1056,8 +1186,21 @@ module EzLogsAgent
         final_actor = merge_actor_with_ua(hook_actor, ua_match)
         EzLogsAgent::Actor.current = final_actor if final_actor
       rescue => e
-        log_error("extract_and_set_actor failed: #{e.message}") unless quiet
+        log_error("extract_and_set_actor failed: #{e.class}") unless quiet
         # Continue without actor - better than crashing
+      end
+
+      # The app's hook, never able to change the app's request: a `throw :warden` from its
+      # authentication code (Devise's timeoutable, a locked account) is caught here, in our
+      # `ensure`, instead of replacing the app's response. Returns nil then.
+      def call_hook(hook, env, controller)
+        thrown = true
+        result = catch(:warden) do
+          value = hook.call(env, controller)
+          thrown = false
+          value
+        end
+        thrown ? nil : result
       end
 
       # Merge the hook's actor with a UA-detected agent classification.
@@ -1095,7 +1238,7 @@ module EzLogsAgent
         RequestStore.store.delete(SESSION_USER_KEY) if defined?(RequestStore)
         EzLogsAgent::Actor.clear
       rescue => e
-        log_error("clear_actor failed: #{e.message}")
+        log_error("clear_actor failed: #{e.class}")
         # Ignore - cleanup failure is not critical
       end
 
@@ -1105,7 +1248,7 @@ module EzLogsAgent
       def setup_correlation(env)
         EzLogsAgent::Correlation.current = EzLogsAgent::Correlation.for_request(env)
       rescue => e
-        log_error("setup_correlation failed: #{e.message}")
+        log_error("setup_correlation failed: #{e.class}")
         # Continue without correlation - better than crashing
       end
 
@@ -1114,7 +1257,7 @@ module EzLogsAgent
       def clear_correlation
         EzLogsAgent::Correlation.clear
       rescue => e
-        log_error("clear_correlation failed: #{e.message}")
+        log_error("clear_correlation failed: #{e.class}")
         # Ignore - cleanup failure is not critical
       end
 
@@ -1123,7 +1266,7 @@ module EzLogsAgent
       def current_correlation_id
         EzLogsAgent::Correlation.current
       rescue => e
-        log_error("current_correlation_id failed: #{e.message}")
+        log_error("current_correlation_id failed: #{e.class}")
         nil
       end
 
@@ -1190,7 +1333,7 @@ module EzLogsAgent
 
         ["failure", "Not saved: the form was shown again"]
       rescue => e
-        log_error("refused_form failed: #{e.message}")
+        log_error("refused_form failed: #{e.class}")
         [outcome, error_message]
       end
 
@@ -1219,7 +1362,7 @@ module EzLogsAgent
 
         ["failure", reason.strip[0, MAX_FLASH_REASON]]
       rescue => e
-        log_error("refused_redirect failed: #{e.message}")
+        log_error("refused_redirect failed: #{e.class}")
         [outcome, error_message]
       end
 

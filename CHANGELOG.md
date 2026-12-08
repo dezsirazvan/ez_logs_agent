@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.35] — 2026-12-07
+
+Safe in any app, of any size: a load test and a full audit of the agent (docs/audits/agent_safety_2026-12.md
+in the EZLogs repository).
+
+### Fixed
+- **About a quarter less time per captured request**: masking secrets runs one scan per value instead of a
+  dozen, and name checks are remembered (what is masked is unchanged, proven on every vector).
+- **Never quadratic in your thread**: `where(id: ids).delete_all` with thousands of ids (20,000 ids:
+  seconds before, 26 ms now; at most 1,000 values sent) and bodies with thousands of keys masked alike
+  (at most 500 keys per object).
+- **The actor hook never changes your request**: after the response it sees a controller whose Warden
+  readers (`current_user`, and `current_<scope>` for each Devise scope, also through `try`) answer only a
+  user the request already knows (never authenticating, signing in, extending a session or throwing
+  `:warden` into your response). Your own methods that read the user themselves (`current_account`, a
+  `devise_group` reader, `user_signed_in?`) get the same answers while the hook runs.
+- **One bad value never loses a flush**: an `Infinity` / `NaN` (Postgres `'infinity'`) is sent as text, and
+  an event JSON can't encode is dropped alone.
+- **Secrets and personal values**: masked inside list previews and at the start of long texts; logs never
+  carry an exception's message while capturing or sending (a JSON parser quotes the body; messages remain
+  only for a failure at boot, which carries no data of yours); unknown objects are never
+  serialized as they are.
+- **Bounded**: JSON bodies read up to 64 KB; at most 50,000 changes wait on transactions per process; outside
+  calls capped per action as they are made; app name methods called for the first 50 rows of an action only.
+- **Exit**: an error that is not a StandardError (a test's WebMock refusal) never becomes the exit status nor
+  stops the flush thread; a Resque child (a process forked from the worker, which ends with `exit!`) sends
+  its job's events when the job ends.
+- **Logs**: a repeated warning or error is written once a minute with a count.
+- **Hosts**: learned from requests only behind Rails' host authorization; `config.hosts` counts as your own.
+- A bulk statement's row count goes on its own event; async interrupts (Timeout, Rack::Timeout, Sidekiq
+  shutdown) pass through untouched.
+
+### Changed
+- Requires `railties >= 7.0` (as the README said).
+
 ## [0.2.34] — 2026-12-07
 
 ### Changed

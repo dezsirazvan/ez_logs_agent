@@ -22,7 +22,7 @@ module EzLogsAgent
       def current
         RequestStore.store[:ez_logs_actor]
       rescue => e
-        EzLogsAgent::Logger.debug("[Actor] current failed: #{e.message}")
+        EzLogsAgent::Logger.debug("[Actor] current failed: #{e.class}")
         nil
       end
 
@@ -41,7 +41,7 @@ module EzLogsAgent
         RequestStore.store[:ez_logs_actor] = validated
         validated
       rescue => e
-        EzLogsAgent::Logger.debug("[Actor] current= failed: #{e.message}")
+        EzLogsAgent::Logger.debug("[Actor] current= failed: #{e.class}")
         nil
       end
 
@@ -50,7 +50,7 @@ module EzLogsAgent
       def clear
         RequestStore.store[:ez_logs_actor] = nil
       rescue => e
-        EzLogsAgent::Logger.debug("[Actor] clear failed: #{e.message}")
+        EzLogsAgent::Logger.debug("[Actor] clear failed: #{e.class}")
       end
     end
   end

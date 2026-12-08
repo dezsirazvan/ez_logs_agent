@@ -82,7 +82,7 @@ module EzLogsAgent
 
           EzLogsAgent::Logger.debug("[ActiveJobCapturer] Hooks installed")
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[ActiveJobCapturer] Installation failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[ActiveJobCapturer] Installation failed: #{e.class}")
         end
 
         # Propagates correlation_id from current context into job.
@@ -101,7 +101,7 @@ module EzLogsAgent
 
           job.ezlogs_correlation_id = correlation_id
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[ActiveJobCapturer] Correlation propagation failed: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[ActiveJobCapturer] Correlation propagation failed: #{e.class}")
         end
 
         # Captures job execution as a background_job event.
@@ -178,6 +178,8 @@ module EzLogsAgent
           capture_failure(job, correlation_id, error, start_time) if start_time
           raise
         ensure
+          # A Resque child ends with exit! right after its job: send the job's events now.
+          EzLogsAgent::FlushScheduler.flush_now_bounded if previous_correlation.nil? && EzLogsAgent::FlushScheduler.resque_child?
           # Restore previous correlation instead of unconditionally clearing.
           # This is critical for inline jobs that run in the same thread as the caller.
           begin
@@ -223,7 +225,7 @@ module EzLogsAgent
           @serialization_installed = true
           EzLogsAgent::Logger.debug("[ActiveJobCapturer] Serialization hooks installed")
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[ActiveJobCapturer] Failed to install serialization hooks: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[ActiveJobCapturer] Failed to install serialization hooks: #{e.class}")
         end
 
         # Checks if job uses Sidekiq adapter.
@@ -288,7 +290,7 @@ module EzLogsAgent
 
           EzLogsAgent::Buffer.push(event)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[ActiveJobCapturer] Failed to capture success event: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[ActiveJobCapturer] Failed to capture success event: #{e.class}")
         end
 
         # Captures failed job execution.
@@ -310,7 +312,7 @@ module EzLogsAgent
 
           EzLogsAgent::Buffer.push(event)
         rescue StandardError => e
-          EzLogsAgent::Logger.error("[ActiveJobCapturer] Failed to capture failure event: #{e.class} - #{e.message}")
+          EzLogsAgent::Logger.error("[ActiveJobCapturer] Failed to capture failure event: #{e.class}")
         end
 
         # Extracts relevant job data for event source_data.
@@ -348,7 +350,7 @@ module EzLogsAgent
 
           EzLogsAgent::Sanitizer.sanitize_args(raw)
         rescue StandardError => e
-          EzLogsAgent::Logger.debug("[ActiveJobCapturer] argument extraction failed: #{e.class}: #{e.message}")
+          EzLogsAgent::Logger.debug("[ActiveJobCapturer] argument extraction failed: #{e.class}")
           nil
         end
 
