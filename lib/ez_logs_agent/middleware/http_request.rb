@@ -446,6 +446,7 @@ module EzLogsAgent
         outcome, error_message = refused_redirect(env, status, outcome, error_message)
         outcome, error_message = refused_invalid(env, status, outcome, error_message)
         error_message = with_validation_reason(status, outcome, error_message)
+        refused_reason = refused_before_crash(env, status, outcome)
 
         # Convert start_time (ms) to Time object for EventBuilder
         # This ensures events are timestamped at START, not completion
@@ -457,7 +458,8 @@ module EzLogsAgent
           duration_ms: duration_ms,
           outcome: outcome,
           error_message: error_message,
-          timestamp: start_timestamp
+          timestamp: start_timestamp,
+          refused_reason: refused_reason
         )
 
         EzLogsAgent::Buffer.push(event) if event
@@ -486,7 +488,7 @@ module EzLogsAgent
       # @param error_message [String, nil] Error message if failure
       # @param timestamp [Time] Request start time
       # @return [Hash, nil] Event hash or nil if build fails or should be skipped
-      def build_event(env:, status:, duration_ms:, outcome:, error_message:, timestamp:)
+      def build_event(env:, status:, duration_ms:, outcome:, error_message:, timestamp:, refused_reason: nil)
         # A page the browser loaded in case it is opened (Turbo 8 prefetches a link on hover, browsers
         # prefetch or prerender): sent as prefetch: true. When the person then clicks, Turbo shows this
         # very response and asks the app nothing more, so this is the visit's only request; EZLogs keeps
@@ -502,6 +504,7 @@ module EzLogsAgent
         return nil if source_data == :skip
 
         source_data[:prefetch] = true if prefetch
+        source_data[:refused_reason] = refused_reason if refused_reason
 
         EzLogsAgent::EventBuilder.build(
           source_type: "http_request",
@@ -1416,6 +1419,22 @@ module EzLogsAgent
       rescue => e
         log_error("refused_invalid failed: #{e.class}")
         [outcome, error_message]
+      end
+
+      # A write whose save was refused by the app's validation, and whose request then crashed (the form shown
+      # again raised, a NoMethodError on the re-render): the crash is the step's error, the refusal's messages are
+      # sent beside it as `refused_reason` ("Name can't be blank"), so the reader learns both. Only with proof that
+      # the refusal stands: nothing was written in the request. The same messages, and the same filter, as a refusal.
+      def refused_before_crash(env, status, outcome)
+        return nil unless outcome == "failure" && (status.nil? || status.to_i >= 500)
+        return nil unless EzLogsAgent.configuration.capture_database
+        return nil unless WRITE_METHODS.include?(env["REQUEST_METHOD"])
+        return nil if EzLogsAgent::RenderedTemplate.wrote_rows?
+
+        EzLogsAgent::RenderedTemplate.validation_reason
+      rescue => e
+        log_error("refused_before_crash failed: #{e.class}")
+        nil
       end
 
       # Get current time in milliseconds

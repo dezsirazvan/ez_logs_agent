@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.37] — 2026-12-09
+
+### Added
+- **A crash that followed a refused save says the refusal too.** When the app's validation refused a save
+  (`save` returned false) and the request then crashed (the form shown again raised), the crash stays the
+  event's error and the refusal's messages ride beside it as `source_data.refused_reason` ("Last name can't be
+  blank"): EZLogs reads "not saved (Last name can't be blank), then the app ran into an error in its own code".
+  Only when nothing was written in the request; the same messages and the same filter as a refusal (never an
+  excluded table's, a `:base` sentence, or a sensitive or personal field's). An optional field: older servers
+  ignore it.
+
 ## [0.2.36] — 2026-12-08
 
 ### Changed
