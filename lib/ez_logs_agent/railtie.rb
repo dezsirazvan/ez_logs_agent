@@ -260,6 +260,7 @@ module EzLogsAgent
 
     def self.install_http_helpers
       EzLogsAgent::RenderedTemplate.install if EzLogsAgent.configuration.capture_http
+      EzLogsAgent::IgnoredFields.install if EzLogsAgent.configuration.capture_http
       config = EzLogsAgent.configuration
       # One prepend serves both: the header (propagate_correlation) and the recording (capture_outbound).
       EzLogsAgent::OutgoingHttp.install if config.propagate_correlation != false || config.capture_outbound != false

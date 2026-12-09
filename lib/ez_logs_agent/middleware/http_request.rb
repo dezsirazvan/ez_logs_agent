@@ -245,6 +245,7 @@ module EzLogsAgent
         setup_correlation(env)
         EzLogsAgent::OwnHosts.note_request(env) # its own calls back to itself keep the action
         EzLogsAgent::RenderedTemplate.reset
+        EzLogsAgent::IgnoredFields.start(WRITE_METHODS.include?(env["REQUEST_METHOD"]))
 
         start_time = current_time_ms
         status = nil
@@ -505,6 +506,8 @@ module EzLogsAgent
 
         source_data[:prefetch] = true if prefetch
         source_data[:refused_reason] = refused_reason if refused_reason
+        ignored = ignored_fields(outcome)
+        source_data[:ignored_fields] = ignored if ignored
 
         EzLogsAgent::EventBuilder.build(
           source_type: "http_request",
@@ -1337,6 +1340,13 @@ module EzLogsAgent
       FORM_VIEW_FOR = { "create" => "new", "update" => "edit" }.freeze
       REFUSED_FORM = "Not saved: the form was shown again"
       WRITE_METHODS = %w[POST PUT PATCH].freeze
+
+      # A save that succeeded without some fields the form sent (EzLogsAgent::IgnoredFields): names only.
+      def ignored_fields(outcome)
+        return nil unless outcome == "success" # a record's save compared it (IgnoredFields.compare)
+
+        EzLogsAgent::IgnoredFields.ignored
+      end
 
       def refused_form(env, status, outcome, error_message)
         return [outcome, error_message] unless outcome == "success" && status == 200

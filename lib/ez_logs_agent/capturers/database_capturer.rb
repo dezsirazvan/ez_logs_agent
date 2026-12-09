@@ -149,6 +149,7 @@ module EzLogsAgent
           note_session_sign_in(model) # a sessions table is excluded, its sign-in still counts
           return ::EzLogsAgent::RenderedTemplate.wrote_rows! if table_excluded?(model) # never read an excluded row
 
+          ::EzLogsAgent::IgnoredFields.compare(model)
           context = extract_initial_attributes(model) || {}
           context[:display_name] = resolve_display_name(model)
           capture_event(model, "create", context: context.presence)
@@ -162,6 +163,8 @@ module EzLogsAgent
         # @return [void]
         def handle_update(model)
           return unless capture_enabled?
+
+          ::EzLogsAgent::IgnoredFields.compare(model) unless table_excluded?(model) # changed or not: a dropped field
           # A save that changed nothing ran no UPDATE (Rails skips it) but still runs after_update: nothing happened,
           # so nothing is sent (a page that saves its settings unchanged on every load is no "Updated profile").
           return if model.respond_to?(:saved_changes) && model.saved_changes.empty?

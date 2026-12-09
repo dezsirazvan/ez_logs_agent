@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.38] — 2026-12-09
+
+### Added
+- **A form field the app did not save is named.** When a write request succeeds, a field the form sent with a
+  value that the app's own strong parameters (`permit` / `expect`) left out and the app never read itself
+  (`params[:order][:coupon]`, `fetch`, `dig`, `key?`, `delete`, `slice`, ...) is named in
+  `source_data.ignored_fields` (`["notes"]`) only when a record saved in the request has that column as text
+  (string or text) and now holds none of the values sent (lines and surrounding spaces aside): the person's
+  input is gone. Numbers, dates and booleans are never named (a value sent back in another format cannot be
+  told from a lost edit). EZLogs reads "..., but the notes field was not
+  saved". A field sent back unchanged (a read-only email, a hidden owner id, a JSON client sending the whole
+  object) is never named. Names only, never a value (values are compared in the request's memory); at most
+  10; never plumbing, stamps, nested `*_attributes` or a sensitive name. A request where the app takes or
+  walks everything (`permit!`, `to_unsafe_h`, `each_pair`) reports nothing; fields read from
+  `request.params` or the raw body cannot be seen. Read-only: `permit` returns the same object as before.
+  An optional field: older servers ignore it.
+
 ## [0.2.37] — 2026-12-09
 
 ### Added
