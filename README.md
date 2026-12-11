@@ -304,6 +304,14 @@ read, and the app's error is re-raised untouched.
 
 ---
 
+### 6. Your app's version (deploys)
+
+Each batch carries the running app's version, so EZLogs sees when you deploy (a new version's first event) and
+your AI can ask "what changed since the last deploy?" without a time. It is read once per process:
+`config.app_version`, else `EZLOGS_APP_VERSION`, else the commit your host sets (Kamal `KAMAL_VERSION`, Render,
+Heroku, Railway, Fly, Coolify) or a Capistrano `REVISION` file; never in a preview the host marks (give an unmarked preview its own key).
+Nothing personal; with none, nothing is sent.
+
 ## How Correlation Works
 
 Events are automatically linked together using a `correlation_id`, allowing EZLogs to reconstruct the complete chain of events triggered by a single user action.

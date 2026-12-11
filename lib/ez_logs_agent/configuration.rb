@@ -67,6 +67,8 @@ module EzLogsAgent
     attr_accessor :retry_attempts
     attr_accessor :send_interval
     attr_accessor :log_level
+    # The running app's version (its deployed commit); unset, AppVersion reads it from the host's environment.
+    attr_accessor :app_version
 
     # Actor extraction hook for HTTP requests (optional)
     # Must be a callable (lambda/proc) that accepts (request, controller)

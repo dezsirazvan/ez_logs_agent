@@ -116,7 +116,10 @@ module EzLogsAgent
         request["Authorization"] = "Bearer #{token}" if token
 
         encoded = events.is_a?(Batch) && events.encoded&.size == events.size ? events.encoded : nil
-        request.body = encoded ? "{\"events\":[#{encoded.join(',')}]}" : JSON.generate({ events: events })
+        # The app's version (AppVersion), when known: EZLogs sees a deploy when a new one first arrives.
+        version = AppVersion.current
+        head = version ? "{\"app_version\":\"#{version}\"," : "{" # AppVersion::FORMAT: nothing to escape
+        request.body = encoded ? "#{head}\"events\":[#{encoded.join(',')}]}" : JSON.generate(version ? { app_version: version, events: events } : { events: events })
         request
       end
 

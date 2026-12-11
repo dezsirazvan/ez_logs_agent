@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.39] — 2026-12-11
+
+### Added
+- **EZLogs sees your deploys.** Each batch carries the running app's version, read once per process from
+  `config.app_version`, else `EZLOGS_APP_VERSION`, else the commit your host sets (Kamal, Render, Heroku,
+  Railway, Fly, Coolify) or a Capistrano `REVISION` file. When a new version first arrives, EZLogs knows the app
+  was deployed: your AI can ask "what changed since the last deploy?" without giving a time. Nothing personal is
+  sent; an app with no version sends none.
+
 ## [0.2.38] — 2026-12-09
 
 ### Added
