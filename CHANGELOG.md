@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.40] — 2026-12-14
+
+### Fixed
+- **A post is never saved twice.** When EZLogs saved a post but its reply arrived after the agent's timeout (a
+  slow moment on the server), the agent sent the post again and EZLogs kept both copies: the same request, job and
+  row changes twice. Each post now carries an id (`batch_id`, a random UUID made with the post), the same every
+  time that post is sent, and EZLogs saves nothing from a copy it already has. Nothing about your app is in it.
+  An optional field: older servers ignore it.
+
 ## [0.2.39] — 2026-12-11
 
 ### Added

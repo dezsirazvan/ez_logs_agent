@@ -3,6 +3,7 @@
 require "net/http"
 require "json"
 require "uri"
+require "securerandom"
 
 module EzLogsAgent
   # HTTP Transport Client
@@ -41,9 +42,11 @@ module EzLogsAgent
 
       MAX_BATCH_BYTES = 1_000_000
 
-      # A post's events with each one's JSON, encoded once to size the post: sending reuses it.
+      # A post's events with each one's JSON, encoded once to size the post: sending reuses it. Its id
+      # (batch_id) is the same every time the post is sent: when the server saved it but the reply never
+      # arrived (a timeout), the copy sent again saves nothing.
       class Batch < Array
-        attr_accessor :encoded
+        attr_accessor :encoded, :id
       end
 
       # Events split into posts of at most about 1 MB (the server refuses a post over 5 MB, and with it
@@ -79,6 +82,7 @@ module EzLogsAgent
       def new_batch
         batch = Batch.new
         batch.encoded = []
+        batch.id = SecureRandom.uuid
         batch
       end
 
@@ -118,8 +122,10 @@ module EzLogsAgent
         encoded = events.is_a?(Batch) && events.encoded&.size == events.size ? events.encoded : nil
         # The app's version (AppVersion), when known: EZLogs sees a deploy when a new one first arrives.
         version = AppVersion.current
-        head = version ? "{\"app_version\":\"#{version}\"," : "{" # AppVersion::FORMAT: nothing to escape
-        request.body = encoded ? "#{head}\"events\":[#{encoded.join(',')}]}" : JSON.generate(version ? { app_version: version, events: events } : { events: events })
+        # The post's id (Batch#id), the same when it is sent again.
+        fields = { app_version: version, batch_id: events.is_a?(Batch) ? events.id : nil }.compact
+        head = "{#{fields.map { |key, value| "\"#{key}\":\"#{value}\"," }.join}" # AppVersion::FORMAT, a UUID: nothing to escape
+        request.body = encoded ? "#{head}\"events\":[#{encoded.join(',')}]}" : JSON.generate(fields.merge(events: events))
         request
       end
 
