@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.41] — 2026-12-15
+
+### Fixed
+- **On Rails 7.0 and 7.1, a rolled-back write no longer shows as done.** A row change made inside a transaction
+  that then rolled back (a later step failed, `ActiveRecord::Rollback`, a rolled-back savepoint) was sent at once,
+  so EZLogs said a record was created or changed when it never was. Rails 7.2 and later were already right. On 7.0
+  and 7.1 the change now waits on the transaction the way a model's own `after_commit` does: sent when the
+  outermost transaction commits, dropped on rollback. No callback is added to your models.
+- **On Rails 7.2 and later, a committed write is no longer lost when one of your models' `after_commit`
+  callbacks raises.** The agent waited with the transaction's `after_commit` block, which Rails skips when an
+  earlier callback raises; the write had happened but was never sent, and the count of held changes never went
+  down. Every Rails version now uses the same wait as above, which Rails still tells of the commit.
+- **A connection lost during COMMIT no longer makes later writes go out at once.** Rails throws such a
+  transaction away without saying whether it committed, so its waiting changes were never counted out; enough of
+  those in one process (50,000) and every later change was sent at once, rolled back or not, until a restart. The
+  count now follows the changes really still waiting.
+
+### Changed
+- **Every Ruby and Rails pair the README lists runs the agent's whole suite before a release** (Ruby 3.1 to 4.0,
+  Rails 7.0 to 8.1). That is how the Rails 7.0 and 7.1 rollback above was found.
+
 ## [0.2.40] — 2026-12-14
 
 ### Fixed

@@ -77,11 +77,13 @@ This creates `config/initializers/ez_logs_agent.rb` with all available configura
 
 ### Requirements
 
-- **Ruby** >= 3.1.0
-- **Rails** 7.0+. On Rails 7.2 and later a write inside a transaction that rolls back is not sent (past 10,000
-  changes in one transaction, the rest are sent at once). Rails 7.0 and 7.1 have no public hook for that, so there a
-  rolled-back write is still sent and shows as done; both versions are past their security support, and upgrading to
-  7.2 fixes it.
+- **Ruby** >= 3.1 and **Rails** 7.0+. The agent's whole suite runs on each of these before a release: Ruby 3.1 and 3.2 with Rails 7.0 and 7.1, Ruby 3.3 with Rails 7.2 and 8.0, Ruby 3.4
+  with Rails 8.0 and 8.1, Ruby 4.0 with Rails 8.1.
+- A write inside a transaction is sent only once the transaction commits; one that rolls back (a later failure,
+  `ActiveRecord::Rollback`, a rolled-back savepoint) is never sent, on every Rails version above. It is sent
+  exactly when a model's own `after_commit` would run, so inside `transaction(joinable: false)` a write is
+  sent when its own inner block ends, as Rails runs `after_commit` there. Past 10,000 changes in one
+  transaction or savepoint, the rest are sent at once.
 - **Sidekiq** (optional, auto-detected if present)
 - **ActiveRecord** (optional, auto-detected if present)
 
@@ -646,6 +648,16 @@ config.actor_from_request = ->(env, controller) {
 ```
 
 ---
+
+## Turn it off
+
+- **Now, without a deploy:** in EZLogs, open **Install & keys** and revoke this app's server key. From that
+  moment EZLogs refuses and keeps nothing sent with it; the agent drops each refused batch at once and your app
+  keeps working.
+- **Stop the agent:** remove `EZLOGS_API_KEY` from the app's environment and restart. The agent logs
+  `not capturing: project_token missing` and captures and sends nothing.
+- **Remove it:** delete `gem "ez_logs_agent"` from the Gemfile and `config/initializers/ez_logs_agent.rb`, then
+  `bundle install`. It adds nothing to your database.
 
 ## Safety Guarantees
 
