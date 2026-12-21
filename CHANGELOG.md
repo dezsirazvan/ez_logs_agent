@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.44] — 2026-12-21
+
+### Added
+- **Each request says which route it matched** (`route`, an optional field: `"/stories/:id/upvote(.:format)"`, as
+  `bin/rails routes` prints it; Rails 7.1+). EZLogs reads the route's `:id`-style params as ids, so a short random id
+  (`/stories/m8bnnx/upvote`) no longer makes every record its own kind of action: one kind, one alert, whatever
+  record it names. Only the pattern is sent, never a value from the request.
+
 ## [0.2.43] — 2026-12-21
 
 ### Security

@@ -536,6 +536,7 @@ module EzLogsAgent
           status_code: status,
           controller: extract_controller(env),
           action: extract_action(env),
+          route: extract_route(env),
           format: extract_format(env),
           user_agent: env["HTTP_USER_AGENT"],
           remote_ip: extract_remote_ip(env)
@@ -580,6 +581,18 @@ module EzLogsAgent
         return nil unless env["action_dispatch.request.path_parameters"]
 
         env["action_dispatch.request.path_parameters"][:controller]
+      end
+
+      # The route pattern the request matched, as `bin/rails routes` prints it ("/stories/:id/upvote(.:format)"):
+      # it tells EZLogs which path segments are ids. Rails 7.1+; nil before, or when no route matched.
+      # @param env [Hash] Rack environment
+      # @return [String, nil]
+      def extract_route(env)
+        pattern = env["action_dispatch.route_uri_pattern"]
+        pattern ||= env["action_dispatch.route"]&.path&.spec&.to_s if env["action_dispatch.route"].respond_to?(:path)
+        pattern if pattern.is_a?(String) && pattern.start_with?("/")
+      rescue StandardError
+        nil
       end
 
       # Extract Rails action name (if available)
