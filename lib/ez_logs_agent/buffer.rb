@@ -29,6 +29,7 @@ module EzLogsAgent
 
           @queue.push(event)
         end
+        FlushScheduler.ensure_running
       rescue => error
         log_error("[Buffer] push failed: #{error.class}")
         # Fail open: discard event, never crash host

@@ -133,10 +133,12 @@ EzLogsAgent.configure do |config|
   #   # Only a signed-in, saved user: a guest object (id 0, never saved) is no one.
   #   return nil if user.nil? || (user.respond_to?(:persisted?) && !user.persisted?)
   #
-  #   # The person's name when the app has one, else their email: the same name their records read with.
+  #   # The person's name when the app has one, else their email (Rails 8's generator calls it email_address):
+  #   # the same name their records read with.
   #   {
   #     id: user.id.to_s,
-  #     label: (user.try(:name).presence || [user.try(:first_name), user.try(:last_name)].compact.join(" ").presence || user.email)
+  #     label: (user.try(:name).presence || [user.try(:first_name), user.try(:last_name)].compact.join(" ").presence ||
+  #             user.try(:email).presence || user.try(:email_address))
   #   }
   # }
 end

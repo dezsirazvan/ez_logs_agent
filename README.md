@@ -770,7 +770,7 @@ rails ez_logs_agent:test_connection
 2. **Check Rails logs** for the startup line and for agent errors, e.g. a rejected key:
    ```
    [EzLogsAgent] capturing → app.ezlogs.io (key ezl_a1b2c3d4…)
-   [EzLogsAgent] [Transport] send failed (401)
+   [EzLogsAgent] [Transport] send refused (401), not retried
    ```
 
 3. **Enable debug logging** in `config/initializers/ez_logs_agent.rb`:
@@ -1005,7 +1005,7 @@ config.send_interval = 1
 
 **Errors (need attention):**
 ```
-[EzLogsAgent] [Transport] send failed (401)
+[EzLogsAgent] [Transport] send refused (401), not retried
 → Invalid or revoked API key, check config.project_token
 
 [EzLogsAgent] [Transport] send failed: Net::OpenTimeout - execution expired

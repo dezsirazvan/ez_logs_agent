@@ -252,20 +252,42 @@ module EzLogsAgent
           @capture_enabled
         end
 
-        # A new row of the (excluded) sessions table that belongs to a user: an app's own sign-in (Rails 8's
+        # A new row of the (excluded) sessions table that belongs to someone: an app's own sign-in (Rails 8's
         # authentication generator, any session-per-row login) signed someone in during this request. Only
         # that fact is sent (the request's signed_in, as for Devise); the row stays out: it holds the session's
-        # token, IP and browser. The session store's own rows (session_id, data) have no user_id.
+        # token, IP and browser. "Belongs to someone": a user_id set (as before), or a belongs_to of the model,
+        # set, to a person whatever it is called (an identity): a model with an email column, as the person a
+        # sign-in names has. A guest's session (its tenant or device set, its person unset) is no one's when
+        # that tenant or device has no email column, nor is a session store row (session_id, data).
+        PERSON_EMAIL_COLUMNS = %w[email email_address].freeze
         SESSION_TABLES = %w[sessions session].freeze
 
         def note_session_sign_in(model)
           table = model.class.respond_to?(:table_name) ? model.class.table_name.to_s.split(".").last.to_s.delete('"') : nil
           return unless SESSION_TABLES.include?(table) && table_excluded?(model)
-          return unless model.has_attribute?(:user_id) && !model.user_id.nil?
+          return unless session_owned?(model)
 
           EzLogsAgent::Middleware::HttpRequest.note_signed_in
         rescue StandardError
           nil
+        end
+
+        def session_owned?(model)
+          return true if model.has_attribute?(:user_id) && !model[:user_id].nil?
+
+          model.class.reflect_on_all_associations(:belongs_to).any? do |owner|
+            next false if owner.polymorphic?
+
+            keys = Array(owner.foreign_key).map(&:to_s)
+            keys.all? { |key| model.has_attribute?(key) && !model[key].nil? } && person_model?(owner)
+          end
+        end
+
+        def person_model?(owner)
+          klass = owner.klass # a missing owner class is no person; the next belongs_to is still read
+          klass.respond_to?(:column_names) && (klass.column_names & PERSON_EMAIL_COLUMNS).any?
+        rescue StandardError
+          false
         end
 
         # Checks if the model's table is in the excluded_tables list.

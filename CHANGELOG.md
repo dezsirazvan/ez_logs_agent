@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.42] — 2026-12-16
+
+### Fixed
+- **An app started as a daemon (`rails server -d`) now sends its activity.** `Process.daemon` forks the server after
+  the app has loaded, past the hook the agent uses to start its sending thread again in a forked process, so the
+  server captured every request and change and sent none, without an error. The first event a process buffers now
+  starts the sending thread again when it was started once and is gone (never after the app stops it at exit).
+- **No more Rails warning at boot that `:action_cable_channel` was loaded before application initialization.** The
+  agent named Action Cable's channel class while the app booted, which loads it early (the next Rails, on its main
+  branch today, warns about it). It now hooks channels when Rails loads that class.
+- **A sign-in that creates a session row reads as "Signed in" whatever its person is called.** The agent never
+  sends the sessions table (it holds the session's token, IP and browser); it marks the request signed in when the
+  app's sign-in creates a session that belongs to someone. That someone had to be a `user_id`; a session that
+  belongs to an identity (`belongs_to :identity`) left the sign-in unproven. A `user_id` still counts; so does a
+  session that belongs to a person by any other name (a `belongs_to`, set, to a model with an `email` or
+  `email_address` column). A guest's session that belongs only to a tenant or a device does not, unless that
+  tenant or device has an email column of its own.
+- **The install's example `actor_from_request` labels a Rails 8 user by `email_address`.** The authentication
+  generator's User has `email_address`, not `email`; a user with no name made the example raise, and every request
+  lost its actor. It now reads `email`, else `email_address`.
+
 ## [0.2.41] — 2026-12-15
 
 ### Fixed

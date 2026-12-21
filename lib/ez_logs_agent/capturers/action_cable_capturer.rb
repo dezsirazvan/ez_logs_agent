@@ -23,11 +23,14 @@ module EzLogsAgent
 
       module_function
 
+      # When Action Cable's channel class loads (at once if it already has), never by naming it here:
+      # naming it during boot loads it early, which Rails warns about.
       def install
-        return unless defined?(::ActionCable::Channel::Base)
-        return if ::ActionCable::Channel::Base <= ChannelAction
-
-        ::ActionCable::Channel::Base.prepend(ChannelAction)
+        ::ActiveSupport.on_load(:action_cable_channel) do
+          prepend(ChannelAction) unless self <= ChannelAction
+        rescue StandardError => e # runs later, outside this method's rescue: never break Action Cable's load
+          EzLogsAgent::Logger.error("[ActionCableCapturer] install failed: #{e.class}")
+        end
       rescue StandardError => e
         EzLogsAgent::Logger.error("[ActionCableCapturer] install failed: #{e.class}")
       end

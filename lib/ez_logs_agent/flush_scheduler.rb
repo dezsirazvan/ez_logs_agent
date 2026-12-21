@@ -21,6 +21,7 @@ module EzLogsAgent
     FINAL_FLUSH_SECONDS = 3
     # The process that loaded the app: a Resque worker loads it, then forks a child per job.
     LOADED_IN_PID = Process.pid
+    START_LOCK = Mutex.new # two threads buffering at once start one flush thread (ensure_running)
 
     class << self
       # Start the background flush thread
@@ -40,15 +41,21 @@ module EzLogsAgent
       # Blocks until thread exits
       # Idempotent: safe to call multiple times
       def stop
-        return unless @thread
+        # Under START_LOCK: a push restarting a gone thread (ensure_running) never starts one after this.
+        thread = START_LOCK.synchronize do
+          next nil unless @thread
 
-        @stop_requested = true
+          @stop_requested = true
+          @thread
+        end
+        return unless thread
+
         begin
-          @thread.wakeup # cut the interval sleep short so exit isn't delayed
+          thread.wakeup # cut the interval sleep short so exit isn't delayed
         rescue ThreadError
           nil # thread already dead (e.g. the loop crashed): still drain below
         end
-        @thread.join(STOP_JOIN_SECONDS)
+        thread.join(STOP_JOIN_SECONDS)
         @thread = nil
 
         # Events buffered since the last tick would otherwise be lost at
@@ -83,6 +90,15 @@ module EzLogsAgent
         defined?(::Resque::Worker) && Process.pid != LOADED_IN_PID && $PROGRAM_NAME.to_s.start_with?("resque")
       rescue StandardError
         false
+      end
+
+      # Starts the flush thread again when it was started and is gone, unless it was told to stop. A
+      # process forked past Ruby's fork hook (Process.daemon, which `rails server -d` uses) keeps the
+      # started thread's object but not the thread: without this it would buffer every event and send none.
+      def ensure_running
+        return unless @thread && !@stop_requested && !@thread.alive?
+
+        START_LOCK.synchronize { start unless running? || @stop_requested }
       end
 
       # Check if the scheduler is currently running
