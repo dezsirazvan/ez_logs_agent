@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.43] — 2026-12-21
+
+### Security
+- **A one-time code never leaves the app.** A table of one-time codes and links, by a word of its name
+  (`verification`, `otp_codes`, `email_verifications`, `magic_links`) or a table of codes named for signing in
+  (`login_codes`, `sms_codes`, `two_factor_codes`), is captured without its `value`, `code` or `identifier`
+  column, whatever it is called there, judged by its table and its model's name, in row changes and bulk
+  updates alike. Column names alone missed it: Better Auth keeps the emailed code in `value` and a reset
+  token in `identifier`. A business table of codes (`discount_codes`) keeps its `code`. Same rule and word
+  split (`OTPCode` is otp + code) as ezlogs-nextjs, the Supabase install and the EZLogs server.
+
 ## [0.2.42] — 2026-12-16
 
 ### Fixed

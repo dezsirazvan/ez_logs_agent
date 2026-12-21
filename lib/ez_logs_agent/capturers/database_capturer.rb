@@ -534,6 +534,8 @@ module EzLogsAgent
 
           # Skip name-pattern-sensitive data (legacy / non-encrypts paths).
           return false if sensitive_attribute?(attr_str)
+          # The code column of a table of one-time codes ("otp_codes.code"), whatever it is called.
+          return false if model && EzLogsAgent::SensitivePatterns.one_time_code_column?(attr_str, model.class.table_name, model.class.name)
 
           true
         end

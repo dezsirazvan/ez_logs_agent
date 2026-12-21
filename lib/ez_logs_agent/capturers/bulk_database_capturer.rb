@@ -433,7 +433,7 @@ module EzLogsAgent
             acc[col] =
               if ::EzLogsAgent::EncryptedAttributes.attribute?(model_class, col)
                 "[FILTERED]"
-              elsif ::EzLogsAgent::SensitivePatterns.match?(col)
+              elsif ::EzLogsAgent::SensitivePatterns.column?(col, model_class.table_name, model_class.name)
                 "[FILTERED]"
               elsif ::EzLogsAgent::PersonalFields.personal_column?(col, model_class.name)
                 ::EzLogsAgent::PersonalFields.mask_value(value) # "set the phone", never the number
@@ -480,7 +480,7 @@ module EzLogsAgent
             value = bind[:value]
             masked_value =
               if col && (::EzLogsAgent::EncryptedAttributes.attribute?(model_class, col) ||
-                         ::EzLogsAgent::SensitivePatterns.match?(col))
+                         ::EzLogsAgent::SensitivePatterns.column?(col, model_class.table_name, model_class.name))
                 "[FILTERED]"
               elsif col && ::EzLogsAgent::PersonalFields.personal_column?(col, model_class.name)
                 ::EzLogsAgent::PersonalFields.mask_value(value)

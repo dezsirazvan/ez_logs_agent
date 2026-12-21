@@ -46,7 +46,41 @@ module EzLogsAgent
     # Same list as the Next.js agent's SENSITIVE_WORD_PATTERNS.
     WORD_PATTERNS = %w[pin otp totp iban mfa passphrase jti dsn].freeze
 
+    # A table of one-time codes and links: by a word of its name ("verification", "email_verifications",
+    # "otp_codes", "magic_links"), or a table of codes named for signing in ("login_codes", "sms_codes",
+    # "two_factor_codes"). Its code column is a secret whatever it is called: Better Auth's "verification"
+    # keeps the emailed code in "value" and a reset, magic-link or one-time token in "identifier". Same rule
+    # and word split as ezlogs-nextjs (isOneTimeCodeColumn), the trigger SQL and the server
+    # (SensitiveFieldRedactor).
+    ONE_TIME_CODE_TABLE_WORDS = %w[verification verifications otp otps passcode passcodes magic].freeze
+    SIGN_IN_CODE_TABLE_WORDS = %w[login signin sign sms auth email phone mfa factor time verify].freeze
+    ONE_TIME_CODE_COLUMNS = %w[value code identifier].freeze
+
     module_function
+
+    # A column of a table (its table name, its model name, or both): secret by its name, or the code column
+    # of a table of one-time codes.
+    def column?(key, *tables)
+      match?(key) || one_time_code_column?(key, *tables)
+    end
+
+    def one_time_code_column?(key, *tables)
+      return false if key.nil?
+      return false unless tables.any? { |table| one_time_code_table?(table) }
+
+      ONE_TIME_CODE_COLUMNS.include?(words(key).last)
+    end
+
+    def one_time_code_table?(table)
+      w = words(table)
+      w.intersect?(ONE_TIME_CODE_TABLE_WORDS) ||
+        (%w[code codes].include?(w.last) && w.intersect?(SIGN_IN_CODE_TABLE_WORDS))
+    end
+
+    # Words of a name: acronyms, then camelCase, split ("OTPCode" is otp + code), as the other agents split.
+    def words(name)
+      name.to_s.gsub(/([A-Z]+)([A-Z][a-z])/, '\1_\2').gsub(/([a-z0-9])([A-Z])/, '\1_\2').downcase.split(/[^a-z0-9]+/).reject(&:empty?)
+    end
 
     # @param key [String, Symbol, nil]
     # @return [Boolean] true if the key matches a sensitive pattern OR
