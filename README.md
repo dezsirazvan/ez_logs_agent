@@ -127,8 +127,8 @@ rails ez_logs_agent:test_connection
 **Successful output** (excerpt):
 ```
 ✅ Configuration is valid
-✅ Connection successful (HTTP 200)
-   Test event accepted by server
+✅ Connection successful (HTTP 202)
+   EZLogs accepted the key (nothing was stored by this test)
 
 ✅ All checks passed! EzLogs Agent is configured correctly.
 ```
@@ -705,8 +705,8 @@ rails ez_logs_agent:test_connection
 
 1. ✅ Validates your configuration (required fields, valid URLs, etc.)
 2. ✅ Tests connectivity to the EZLogs server
-3. ✅ Sends a test event
-4. ✅ Confirms the server accepted it (HTTP 200 response)
+3. ✅ Sends a post with no events (nothing is stored, nothing shows in EZLogs)
+4. ✅ Confirms the server accepted the key (HTTP 202 response)
 
 ### Successful Output
 
@@ -724,8 +724,8 @@ Configuration Summary:
   Capture Database: true
 
 Step 2: Testing connection to server...
-✅ Connection successful (HTTP 200)
-   Test event accepted by server
+✅ Connection successful (HTTP 202)
+   EZLogs accepted the key (nothing was stored by this test)
 
 ✅ All checks passed! EzLogs Agent is configured correctly.
 ```

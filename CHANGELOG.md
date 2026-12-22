@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.45] — 2026-12-22
+
+### Fixed
+- **`rails ez_logs_agent:test_connection` no longer says "All checks passed!" for a post EZLogs refused.** It sent a
+  made-up test event in an old shape that EZLogs refused (207) while the task read any 2xx as a pass. It now posts
+  no events: it proves the address and the key, stores nothing, and says where actions come from (wherever the key
+  is set, as people use the app).
+- **A post EZLogs kept only part of is written to the app's log.** A 207 (some or all events refused) counted as
+  sent with no word anywhere. The first refusal's reason (a rule of EZLogs', never a value from the event) is now
+  logged at the first one in a process, then at most once an hour. Refusals with another status were already
+  logged. Wire format unchanged.
+
 ## [0.2.44] — 2026-12-21
 
 ### Added

@@ -52,29 +52,22 @@ namespace :ez_logs_agent do
       http.open_timeout = 5
       http.read_timeout = 10
 
-      # Send a test event
-      test_event = {
-        kind: "test",
-        correlation_id: "test_connection_#{Time.now.to_i}",
-        occurred_at: Time.now.utc.iso8601(3),
-        context: {
-          message: "EzLogs Agent connection test",
-          source: "rake ez_logs_agent:test_connection"
-        }
-      }
-
+      # A post with no events: it proves the address and the key without storing anything (a test event
+      # would be refused, or show as an action no one did).
       request = Net::HTTP::Post.new(uri.path)
       request["Content-Type"] = "application/json"
       request["Authorization"] = "Bearer #{config.project_token}" if config.project_token
-      request.body = { events: [test_event] }.to_json
+      request.body = { events: [] }.to_json
 
       response = http.request(request)
 
       case response.code.to_i
       when 200..299
         puts "✅ Connection successful (HTTP #{response.code})"
-        puts "   Test event accepted by server\n\n"
-        puts "✅ All checks passed! EzLogs Agent is configured correctly.\n\n"
+        puts "   EZLogs accepted the key (nothing was stored by this test)\n\n"
+        puts "✅ All checks passed! EzLogs Agent is configured correctly.\n"
+        puts "   Actions arrive from wherever this key is set (your hosting's environment, for the live app),"
+        puts "   as people use the app.\n\n"
         exit 0
       when 401
         puts "❌ Authentication failed (HTTP 401)"

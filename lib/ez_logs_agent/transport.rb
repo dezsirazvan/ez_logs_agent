@@ -129,11 +129,32 @@ module EzLogsAgent
         request
       end
 
+      # A 207 is a post EZLogs answered but kept only part of (or none): its events are not sent again (they would
+      # be refused again), so the first refusal is written to the app's log, at the first one in a process and
+      # then at most once an hour. The server's words name a rule, never a value from the event.
+      REFUSED_LOG_SECONDS = 3600
+
+      def report_refused_events(response)
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        return if @refused_logged_at && now - @refused_logged_at < REFUSED_LOG_SECONDS
+
+        @refused_logged_at = now
+        body = JSON.parse(response.body.to_s)
+        errors = body["errors"].is_a?(Array) ? body["errors"] : []
+        first = errors.first.is_a?(Hash) ? Array(errors.first["messages"]).first : nil
+        Logger.error("[Transport] EZLogs kept #{body['created'].to_i} event(s) of a post and refused #{errors.size}" \
+                     "#{first ? ", the first because: #{first.to_s[0, 300]}" : ''}. Update ez_logs_agent; if it stays, " \
+                     "write to hello@ezlogs.io (written once an hour at most)")
+      rescue StandardError
+        nil
+      end
+
       def classify_response(response)
         status = response.code.to_i
 
         if status >= 200 && status < 300
           Logger.debug("[Transport] send succeeded (#{status})")
+          report_refused_events(response) if status == 207
           :success
         elsif status >= 400 && status < 500 && ![408, 429].include?(status)
           Logger.error("[Transport] send refused (#{status}), not retried")
