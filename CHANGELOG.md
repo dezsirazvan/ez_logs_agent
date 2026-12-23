@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.46] — 2026-12-23
+
+### Fixed
+- **A sign-up and an email confirmation name who did them.** Devise signs no one in when a sign-up waits for its email
+  confirmation, nor when the confirmation link is opened, so both were recorded with no actor, though the account is
+  known. When no one is signed in and Devise's own account action went through (a sign-up saved, a confirmation
+  confirmed, a password reset or unlock link used), the app's actor hook is now asked about that account, as it is
+  after a sign-out: the same id and name the person gets when signed in. Someone signed in keeps being named; a
+  refused form or a used link names no one. Wire format unchanged. Two cases to know: a link a mail scanner opens
+  first is named as the account's (the link went to that mailbox); a sign-up submitted by someone signed in under
+  another Devise scope your hook does not read (an admin) is named as the new account's.
+
 ## [0.2.45] — 2026-12-22
 
 ### Fixed

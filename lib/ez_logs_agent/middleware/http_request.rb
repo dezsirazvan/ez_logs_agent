@@ -78,6 +78,32 @@ module EzLogsAgent
         nil
       end
 
+      # Devise's account actions only the account's holder does, signed in or not: signing up (a sign-up that
+      # waits for its email confirmation signs no one in), the email confirmation link, the password reset and
+      # unlock links (their tokens prove the holder). { controller name => action }.
+      ACCOUNT_HOLDER_ACTIONS = { "registrations" => "create", "confirmations" => "show", "passwords" => "update",
+                                 "unlocks" => "show" }.freeze
+
+      # The account such a request made or proved, as [user, scope, default scope] (the sign-out tuple the
+      # hook is asked about); nil unless it went through: a Devise controller, a 2xx/3xx, the account saved
+      # with no errors (a refused form, a used or expired link carry errors), a confirmation confirmed.
+      def self.account_holder(env, controller, status)
+        return nil unless defined?(::DeviseController) && controller.is_a?(::DeviseController)
+        return nil unless status.to_i.between?(200, 399)
+
+        params = env["action_dispatch.request.path_parameters"] || {}
+        name = params[:controller].to_s.split("/").last
+        return nil unless name && ACCOUNT_HOLDER_ACTIONS[name] == params[:action].to_s
+
+        user = controller.send(:resource)
+        return nil unless user.respond_to?(:persisted?) && user.persisted? && user.respond_to?(:errors) && user.errors.empty?
+        return nil if name == "confirmations" && user.respond_to?(:confirmed?) && !user.confirmed?
+
+        [user, controller.send(:resource_name), (::Devise.default_scope if defined?(::Devise) && ::Devise.respond_to?(:default_scope))]
+      rescue StandardError
+        nil
+      end
+
       def self.sign_out_request?(env)
         return false unless env.is_a?(Hash)
 
@@ -292,7 +318,7 @@ module EzLogsAgent
         ensure
           # Extract actor after request completes (when controller context is available)
           # This sets Actor.current for inclusion in event context
-          extract_and_set_actor(env)
+          extract_and_set_actor(env, status: status)
 
           # Always capture event (success or failure)
           capture_event(env, start_time, status, exception, graphql_response_errors)
@@ -1196,7 +1222,7 @@ module EzLogsAgent
       # something to anchor on.
       # @param env [Hash] Rack environment
       # @return [void]
-      def extract_and_set_actor(env, quiet: false)
+      def extract_and_set_actor(env, quiet: false, status: nil)
         hook = EzLogsAgent.configuration.actor_from_request
         controller = env["action_controller.instance"]
 
@@ -1212,6 +1238,11 @@ module EzLogsAgent
           signed_out = RequestStore.store[SIGNED_OUT_KEY]
           if hook_actor.nil? && signed_out && controller
             hook_actor = HookController.guard(controller, warden, signed_out: signed_out) { |seen| call_hook(hook, env, seen) }
+          end
+          # No one signed in, and the request is Devise's own account action by the account's holder: the
+          # hook is asked about that account, as if it were signed in.
+          if hook_actor.nil? && controller && (holder = self.class.account_holder(env, controller, status))
+            hook_actor = HookController.guard(controller, warden, signed_out: holder) { |seen| call_hook(hook, env, seen) }
           end
         end
 
