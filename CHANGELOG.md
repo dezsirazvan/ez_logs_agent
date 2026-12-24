@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 ## [0.2.47] — 2026-12-24
 
 ### Fixed
+- **A secret in the URL path is masked.** A route that carries a key or a token as a path parameter
+  (`/rooms/:room_id/:bot_key/messages`, `/passwords/:token`) sent its value in the request's `path`, even when the
+  same parameter in a form was hidden. A path segment is now `[FILTERED]` when its path parameter would be hidden
+  in a form (the agent's own list, the app's `filter_parameters`) or its name ends in the word "key" (`bot_key`,
+  as Rails' default `:_key`), in the path and in the referer. A parameter named as an id (`id`, `author_id`) is
+  kept (a Rails signed id, `:signed_id`, is a token and is masked), and so is every other segment. Rails routes only (a Grape or Sinatra app has no path parameters).
+  Same rule as ezlogs-nextjs 0.4.40.
 - **`update_all` on a model with optimistic locking is captured.** Rails adds `lock_version = COALESCE(lock_version,
   0) + 1` to every `update_all` of a model with optimistic locking (its locking column, `lock_version` by default), and the rule that drops counter-cache bumps
   (a `COALESCE(...) + N` in the SET) dropped the whole update with it: an app whose records use optimistic locking

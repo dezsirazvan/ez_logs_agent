@@ -112,8 +112,8 @@ module EzLogsAgent
     class << self
       # A string with every secret-shaped part masked and every URL cut to scheme, host and path
       # (token-like path segments masked); anything else as is.
-      # segments: false for the event's own request or outbound `path` (titles read its ids; a token in
-      # a route is a known limit until agents send the route pattern).
+      # segments: false for the event's own request or outbound `path` (titles read its ids; a segment that
+      # carries a secret path parameter is masked by name before, HttpRequest#path_without_secrets).
       def scrub_text(value, segments: true)
         return value unless value.is_a?(String)
 

@@ -556,9 +556,10 @@ module EzLogsAgent
       # @param status [Integer, nil] HTTP status code
       # @return [Hash]
       def extract_source_data(env, status)
+        secrets = secret_path_values(env)
         base_data = {
           method: env["REQUEST_METHOD"],
-          path: env["PATH_INFO"],
+          path: without_secrets(env["PATH_INFO"], secrets),
           status_code: status,
           controller: extract_controller(env),
           action: extract_action(env),
@@ -587,7 +588,7 @@ module EzLogsAgent
 
         # The page of this app the request came from, as a path (never its query, never another site's):
         # how EZLogs knows a prefetched page was opened (see build_event).
-        referer = same_site_referer(env)
+        referer = without_secrets(same_site_referer(env), secrets)
         base_data[:referer] = referer if referer
 
         base_data[:signed_in] = true if defined?(RequestStore) && RequestStore.store[SIGNED_IN_KEY]
@@ -598,6 +599,51 @@ module EzLogsAgent
       rescue => e
         log_error("extract_source_data failed: #{e.class}")
         {} # Return empty hash if extraction fails
+      end
+
+      # The values of the request's secret path parameters ("/rooms/2/:bot_key/messages", "/password_resets/:token"):
+      # a parameter is a secret in the path exactly when it would be in a form (the agent's own list, the app's
+      # filter_parameters), or when its name ends in the word "key" (Rails' default `:_key`). A parameter named as an
+      # id ("id", "author_id") is a record's id, which titles read, whatever word it contains; a signed id is not.
+      # @param env [Hash] Rack environment
+      # @return [Array<String>]
+      def secret_path_values(env)
+        params = env["action_dispatch.request.path_parameters"]
+        return [] unless params.is_a?(Hash)
+
+        params.filter_map do |name, value|
+          name = name.to_s
+          next if ROUTING_PARAMS.include?(name) || (name.match?(EzLogsAgent::Sanitizer::ID_KEY) && !name.match?(SIGNED_NAME)) ||
+                  !value.is_a?(String) || value.empty?
+
+          value if secret_path_param?(env, name, value)
+        end
+      rescue StandardError => e
+        log_error("secret_path_values failed: #{e.class}")
+        []
+      end
+
+      ROUTING_PARAMS = %w[controller action format].freeze
+      KEY_NAME = /[a-z0-9]_key\z|[a-z0-9]Key\z/
+      # Rails' signed id (`find_signed`, ":signed_id") is a token, not a record's id.
+      SIGNED_NAME = /(?:\A|_)signed(?:_|\z)|signed[A-Z]/
+
+      def secret_path_param?(env, name, value)
+        return true if EzLogsAgent::SensitivePatterns.match?(name) || name.match?(KEY_NAME) || name.match?(SIGNED_NAME)
+
+        filters = env["action_dispatch.parameter_filter"]
+        filters.is_a?(Array) && filters.any? && parameter_filter_for(filters).filter(name => value)[name] != value
+      end
+
+      # A path ("/rooms/2/4-Xq7…/messages", or the referer's) with each whole segment equal to one of the secret
+      # values masked.
+      def without_secrets(path, secrets)
+        return path if secrets.empty? || !path.is_a?(String)
+
+        path.split("/", -1).map { |seg| secrets.include?(Rack::Utils.unescape_path(seg)) ? EzLogsAgent::Sanitizer::MASK : seg }.join("/")
+      rescue StandardError => e
+        log_error("without_secrets failed: #{e.class}")
+        path
       end
 
       # Extract Rails controller name (if available)
