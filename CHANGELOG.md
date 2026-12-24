@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.48] — 2026-12-24
+
+### Fixed
+- **A code in the URL path is masked.** A route that carries an invite or join code as a path parameter
+  (`/join/:join_code`, `/r/:code`) sent the code in the request's `path` and referer, and anyone with it could join.
+  A path parameter named `code` or ending in `_code` is now `[FILTERED]` there, whatever its word. A harmless one
+  (`country_code`) only loses its value.
+- **A secret in the page a request came from is masked by the app's routes.** The referer of every request made
+  from `/join/<code>` (the redirect after joining, any link on that page) carried the code, though that request's
+  own route had none. The agent now matches the referer against the app's routes that have a secret parameter (by
+  their path pattern only: no app code runs, and an app without such a route pays nothing) and masks it by the same
+  rules. A mounted engine's own routes are not read.
+
 ## [0.2.47] — 2026-12-24
 
 ### Fixed

@@ -588,7 +588,8 @@ module EzLogsAgent
 
         # The page of this app the request came from, as a path (never its query, never another site's):
         # how EZLogs knows a prefetched page was opened (see build_event).
-        referer = without_secrets(same_site_referer(env), secrets)
+        from = same_site_referer(env)
+        referer = without_secrets(from, secrets | referer_secret_values(env, from))
         base_data[:referer] = referer if referer
 
         base_data[:signed_in] = true if defined?(RequestStore) && RequestStore.store[SIGNED_IN_KEY]
@@ -607,8 +608,7 @@ module EzLogsAgent
       # id ("id", "author_id") is a record's id, which titles read, whatever word it contains; a signed id is not.
       # @param env [Hash] Rack environment
       # @return [Array<String>]
-      def secret_path_values(env)
-        params = env["action_dispatch.request.path_parameters"]
+      def secret_path_values(env, params = env["action_dispatch.request.path_parameters"])
         return [] unless params.is_a?(Hash)
 
         params.filter_map do |name, value|
@@ -623,13 +623,65 @@ module EzLogsAgent
         []
       end
 
+      # The secret path parameters of the page the request came from, by the app's own routes: "/join/<code>" is the
+      # referer of every request made from the join page, whose own route has no code. Only the routes with a secret
+      # parameter are tried (secret_routes), by their path pattern alone: text matching, never the app's own
+      # constraint code, and nothing at all in an app without such a route. Empty when none matches.
+      def referer_secret_values(env, path)
+        return [] unless path
+
+        routes = secret_routes(env)
+        return [] if routes.empty?
+
+        script = env["SCRIPT_NAME"].to_s
+        path = path.delete_prefix(script) if !script.empty? && path.start_with?("#{script}/")
+        # Every matching route's secrets: verbs and constraints are not read, so overlapping routes only hide more.
+        routes.flat_map do |route, names|
+          match = route.path.match(path) or next []
+          found = match.names.zip(match.captures).to_h
+          names.filter_map { |name| (v = found[name]).is_a?(String) && !v.empty? ? Rack::Utils.unescape_path(v) : nil }
+        end.uniq
+      rescue StandardError
+        []
+      end
+
+      # [[route, secret param names]] of the app's routes (engines' own routes are not read), built once and again
+      # when the routes are redrawn (a reload in development empties and refills the same set). Names by the same
+      # rules as a request's own path parameters, judged by name: a filter_parameters lambda that judges the value
+      # is not asked here. A route that cannot be read is skipped; the list is kept either way.
+      def secret_routes(env)
+        return [] unless defined?(::Rails) && ::Rails.respond_to?(:application) && ::Rails.application
+
+        set = ::Rails.application.routes.routes
+        key = [set.object_id, set.length, set.last.object_id]
+        cached = @secret_routes
+        return cached[1] if cached && cached[0] == key
+
+        list = set.filter_map do |route|
+          names = route.path.names.reject { |name| ROUTING_PARAMS.include?(name) }.select do |name|
+            !(name.match?(EzLogsAgent::Sanitizer::ID_KEY) && !name.match?(SIGNED_NAME)) && secret_path_param?(env, name, "x")
+          end
+          [route, names] if names.any?
+        rescue StandardError
+          nil
+        end
+        @secret_routes = [key, list]
+        list
+      rescue StandardError
+        []
+      end
+
       ROUTING_PARAMS = %w[controller action format].freeze
       KEY_NAME = /[a-z0-9]_key\z|[a-z0-9]Key\z/
       # Rails' signed id (`find_signed`, ":signed_id") is a token, not a record's id.
       SIGNED_NAME = /(?:\A|_)signed(?:_|\z)|signed[A-Z]/
+      # A code in an address grants something: an invite or join code ("/join/:join_code"), a share or referral
+      # code. Masked whatever its word; a harmless one ("country_code") only loses its value.
+      CODE_NAME = /(?:\A|_)code\z|[a-z0-9]Code\z/
 
       def secret_path_param?(env, name, value)
-        return true if EzLogsAgent::SensitivePatterns.match?(name) || name.match?(KEY_NAME) || name.match?(SIGNED_NAME)
+        return true if EzLogsAgent::SensitivePatterns.match?(name) || name.match?(KEY_NAME) || name.match?(SIGNED_NAME) ||
+                       name.match?(CODE_NAME)
 
         filters = env["action_dispatch.parameter_filter"]
         filters.is_a?(Array) && filters.any? && parameter_filter_for(filters).filter(name => value)[name] != value
