@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.50] — 2026-12-24
+
+### Added
+- **The names of records that existed before EZLogs, sent once at install.** A Rails app installed onto existing data
+  read "Created booking #7" until each class row changed again, while a Next.js or Supabase app sends those names at
+  install. `bin/rails ez_logs_agent:test_connection` (the install prompt's check) now has a step 3 that sends them, and
+  `bin/rails ez_logs_agent:send_record_names` sends them again. The rules are the same as ezlogs-nextjs and the Supabase
+  install: only tables another model points at (`belongs_to`), never a table of people or accounts, nor one with a
+  person's name, email or phone column, nor one row per person; the name column in the server's order; at most 1,000
+  rows a table and 10,000 in all; tables in `excluded_tables` left out. It never fails the test. After it, the booking
+  reads "Created booking for yoga class 'Yin & Restore'".
+
 ## [0.2.49] — 2026-12-24
 
 ### Fixed

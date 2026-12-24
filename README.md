@@ -130,10 +130,16 @@ rails ez_logs_agent:test_connection
 ✅ Connection successful (HTTP 202)
    EZLogs accepted the key (nothing was stored by this test)
 
+Step 3: Sending the names of records that already exist...
+✅ 2 tables, 18 new names
+
 ✅ All checks passed! EzLogs Agent is configured correctly.
 ```
 
-If the test fails, you'll see exactly what's wrong and how to fix it.
+If the test fails, you'll see exactly what's wrong and how to fix it. Step 3 sends the names of records that existed
+before you installed (only records other records point at; never people, accounts or anything with a person's name,
+email or phone), so EZLogs names them from the first action. Run `rails ez_logs_agent:send_record_names` to send them
+again; names EZLogs already has are kept.
 
 ### 4. Restart Your Application
 

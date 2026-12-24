@@ -1,6 +1,12 @@
 # frozen_string_literal: true
 
 namespace :ez_logs_agent do
+  desc "Send EZLogs the names of records that existed before it was installed"
+  task send_record_names: :environment do
+    require "ez_logs_agent/record_names"
+    EzLogsAgent::RecordNames.report
+  end
+
   desc "Test connection to EzLogs server"
   task test_connection: :environment do
     require "ez_logs_agent"
@@ -65,6 +71,8 @@ namespace :ez_logs_agent do
       when 200..299
         puts "✅ Connection successful (HTTP #{response.code})"
         puts "   EZLogs accepted the key (nothing was stored by this test)\n\n"
+        require "ez_logs_agent/record_names"
+        EzLogsAgent::RecordNames.report
         puts "✅ All checks passed! EzLogs Agent is configured correctly.\n"
         puts "   Actions arrive from wherever this key is set (your hosting's environment, for the live app),"
         puts "   as people use the app.\n\n"
