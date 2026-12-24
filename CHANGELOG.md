@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.49] — 2026-12-24
+
+### Fixed
+- **A record is named by its stored columns before the app's methods.** The name chain (name, title, number, label,
+  `<model>_number`) called an app's `name` method before reading a stored `number` column, so an order whose model
+  builds `name` from its customer (Spree's `Order#name`, the bill address's full name) was named "Ben Okafor" instead
+  of "R1003". Every stored column of the chain is now read first, then the methods, as ezlogs-nextjs and the Supabase
+  install already do (columns only): the same row has the same name on every stack, and a person's name is no longer
+  read into a record's name when the record has its own. The trade-off, decided: a model whose `name` is a method and
+  that stores a `title` or `label` column (a contact's job title) is now named by that column, as on the other stacks.
+
 ## [0.2.48] — 2026-12-24
 
 ### Fixed

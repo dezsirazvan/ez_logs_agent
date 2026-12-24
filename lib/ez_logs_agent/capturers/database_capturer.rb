@@ -401,17 +401,25 @@ module EzLogsAgent
           # A column is read as stored; an app method of that name (a `name` built from first and last
           # name) is called only for the first METHOD_NAMES_PER_ACTION rows of an action: a backfill of a
           # million rows never runs the app's code (and its queries) once per row.
-          methods_allowed = method_names_allowed?
-          [:name, :title, :number, :label, :"#{singular_name(model)}_number"].each do |attr|
-            next if EzLogsAgent::SensitivePatterns.match?(attr) || EzLogsAgent::PersonalFields.personal_key?(attr)
+          # Every stored column of the chain before any method: a stored number ("R1003") names an order better than an
+          # app's `name` method built from its customer ("Ben Okafor"), and it is what ezlogs-nextjs and the Supabase
+          # install read (columns only), so the same row has the same name on every stack.
+          attrs = [:name, :title, :number, :label, :"#{singular_name(model)}_number"].reject do |attr|
+            EzLogsAgent::SensitivePatterns.match?(attr) || EzLogsAgent::PersonalFields.personal_key?(attr)
+          end
+          if model.respond_to?(:has_attribute?)
+            attrs.each do |attr|
+              value = model.read_attribute(attr) if model.has_attribute?(attr)
+              return value.to_s if value.present?
+            end
+          end
+          if method_names_allowed?
+            attrs.each do |attr|
+              next if model.respond_to?(:has_attribute?) && model.has_attribute?(attr)
 
-            value =
-              if model.respond_to?(:has_attribute?) && model.has_attribute?(attr)
-                model.read_attribute(attr)
-              elsif methods_allowed && model.respond_to?(attr)
-                model.public_send(attr)
-              end
-            return value.to_s if value.present?
+              value = model.public_send(attr) if model.respond_to?(attr)
+              return value.to_s if value.present?
+            end
           end
 
           # No meaningful name found - return nil
