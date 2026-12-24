@@ -522,6 +522,9 @@ module EzLogsAgent
 
           # Skip explicitly ignored attributes
           return false if IGNORED_ATTRIBUTES.include?(attr_str)
+          # The model's own Rails timestamps: created_on / updated_on are Rails stamps too (Redmine's).
+          return false if model && model.class.respond_to?(:all_timestamp_attributes_in_model) &&
+                          model.class.all_timestamp_attributes_in_model.include?(attr_str)
 
           # Foreign keys (_id) are now captured because they represent meaningful
           # relationship changes (e.g., assigned_to_id changing from user A to user B)

@@ -271,7 +271,7 @@ module EzLogsAgent
           # own dogfood where Company#increment_actions_count! fires
           # per ingest batch). Filtering at the capturer means they
           # don't ride the wire at all.
-          return if framework_rewrite?(operation, parse_result)
+          return if framework_rewrite?(operation, parse_result, model_class)
 
           source_data = build_source_data(
             operation: operation,
@@ -409,7 +409,7 @@ module EzLogsAgent
           return base if parse_result[:unparseable]
 
           if (set = parse_result[:set])
-            base[:set] = mask_set_hash(set, model_class)
+            base[:set] = mask_set_hash(set.reject { |col, _| locking_column?(model_class, col) }, model_class)
           end
 
           if (template = parse_result[:where_template])
@@ -579,7 +579,7 @@ module EzLogsAgent
           ::EzLogsAgent::Transactional.push(connection, event)
         end
 
-        def framework_rewrite?(operation, parse_result)
+        def framework_rewrite?(operation, parse_result, model_class = nil)
           return false unless operation == :update_all
           return false unless parse_result.is_a?(Hash)
 
@@ -590,13 +590,20 @@ module EzLogsAgent
           return true if set.is_a?(Hash) && set.empty? && !parse_result[:unparseable]
 
           return false unless set.is_a?(Hash) && set.any?
+          # Only the lock column (an app resetting `lock_version` itself): nothing of the app's own is left to tell.
+          return true if set.keys.all? { |col| locking_column?(model_class, col) }
 
-          # Counter-cache / increment! — any value contains COALESCE().
-          # Distinct from a deliberate UPDATE because the SET expression
-          # references the column on its own RHS, which no business
-          # update_all ever does.
-          return true if set.values.any? { |v| v.to_s.include?("COALESCE(") }
+          # Counter-cache / increment! — a value contains COALESCE(): the SET expression references the
+          # column on its own RHS, which no business update_all does. Never the model's optimistic-locking
+          # column: Rails adds `lock_version = COALESCE(lock_version, 0) + 1` to every update_all of such a
+          # model, beside the columns the app set ("Issue Update All" of done_ratio).
+          set.any? { |col, v| v.to_s.include?("COALESCE(") && !locking_column?(model_class, col) }
+        end
 
+        # The column Rails bumps itself for optimistic locking (`lock_version` by default), never the app's own change.
+        def locking_column?(model_class, col)
+          model_class.respond_to?(:locking_enabled?) && model_class.locking_enabled? && model_class.locking_column.to_s == col.to_s
+        rescue StandardError
           false
         end
 

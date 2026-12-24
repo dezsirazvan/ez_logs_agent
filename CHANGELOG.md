@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.47] — 2026-12-24
+
+### Fixed
+- **`update_all` on a model with optimistic locking is captured.** Rails adds `lock_version = COALESCE(lock_version,
+  0) + 1` to every `update_all` of a model with optimistic locking (its locking column, `lock_version` by default), and the rule that drops counter-cache bumps
+  (a `COALESCE(...) + N` in the SET) dropped the whole update with it: an app whose records use optimistic locking
+  (Redmine's issues) had none of its bulk updates recorded, from a request, a job or a console. The lock column no
+  longer counts as a counter bump, and it is left out of the captured SET (Rails' plumbing, never the app's change);
+  a real counter bump is still dropped, whatever it touches. An `update_all` that sets only the lock column changes
+  nothing the app means and is no longer captured.
+- **`created_on` / `updated_on` are Rails timestamps.** Rails stamps them as it stamps `created_at` / `updated_at`
+  (Redmine names its stamps so), and they were captured as changes ("rescheduled the updated date"). The model's own
+  Rails timestamps (`created_at`, `updated_at`, `created_on`, `updated_on`, those it has) are now left out of a row's
+  changes and first values.
+
 ## [0.2.46] — 2026-12-23
 
 ### Fixed
