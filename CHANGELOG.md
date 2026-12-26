@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.51] — 2026-12-26
+
+### Added
+- **How many records a filtered read found.** A schedule filtered by style that found no classes was a page that
+  loaded fine (200), so it read as working while people saw nothing. On a GET with query parameters, each Active
+  Record load whose SQL compares a column named as one of those parameters, with that parameter's own value among
+  what it compared (`?style=Yin` and `WHERE "yoga_classes"."style" = ?` bound to "Yin"), is sent as `filtered_reads`:
+  the model, the parameter names, and the row count the query itself reported. A side query on another value
+  (`status = 'unread'` beside `?status=pending`), a later page (OFFSET above 0), a query that raised, a table in
+  `excluded_tables` and an adapter that sets no row count (only PostgreSQL, PostGIS, MySQL2, Trilogy and SQLite do,
+  on Rails 7.2 or later) send nothing. Never a value and never a record. At most 5 a request. EZLogs then reads
+  "Viewed home page, filtered by style: no yoga classes found".
+
+### Fixed
+- **A refusal carries the app's own sentence.** A save refused by a `:base` validation ("You have no class credits left.
+  Please buy a class pack to book.") reached EZLogs as "rejected" with no reason, because a `:base` message was never
+  sent; ezlogs-nextjs already sends a form's own message. A `:base` message is now sent, first, when it plainly names
+  no one: no email address, no long number (a phone), no capital letter except where a sentence starts (a name,
+  wherever the app took it from), no letter of a script without capitals, and no whole stored value of the record or
+  of a loaded record it has one of. Anything else is held back, and a failure while checking never costs the field
+  messages. The trade-off, decided: a sentence that names a product or a place ("Yin Flow is full") is held back too.
+  Not seen: a name that opens a sentence ("Sorry. Dana booked it first") or a name written in lower case that is not
+  stored on the record, the same sentences a redirect's alert already sends whole.
+
 ## [0.2.50] — 2026-12-24
 
 ### Added

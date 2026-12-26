@@ -271,6 +271,7 @@ module EzLogsAgent
         setup_correlation(env)
         EzLogsAgent::OwnHosts.note_request(env) # its own calls back to itself keep the action
         EzLogsAgent::RenderedTemplate.reset
+        EzLogsAgent::FilteredReads.start(env["REQUEST_METHOD"], env["QUERY_STRING"])
         EzLogsAgent::IgnoredFields.start(WRITE_METHODS.include?(env["REQUEST_METHOD"]))
 
         start_time = current_time_ms
@@ -591,6 +592,10 @@ module EzLogsAgent
         from = same_site_referer(env)
         referer = without_secrets(from, secrets | referer_secret_values(env, from))
         base_data[:referer] = referer if referer
+
+        # How many records a read narrowed by its query parameters found (FilteredReads): a filter that found nothing.
+        filtered = EzLogsAgent::FilteredReads.taken
+        base_data[:filtered_reads] = filtered if filtered && base_data[:request_params]
 
         base_data[:signed_in] = true if defined?(RequestStore) && RequestStore.store[SIGNED_IN_KEY]
         # Warden signed someone out on a sign-out route (note_signed_out_user): the proof a request

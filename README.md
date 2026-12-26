@@ -184,6 +184,8 @@ Every incoming HTTP request, with intelligent noise filtering:
 - Controller and action name (for Rails apps)
 - GraphQL operation name and type (queries, mutations, subscriptions)
 - Request parameters (sanitized automatically)
+- On a GET with query parameters, how many rows each model load filtered by one of them found (`?style=Yin` found 0
+  yoga classes): the model, the parameter names and the count, never a value (Rails 7.2+, built-in adapters)
 - Correlation ID (generated automatically)
 
 **Automatic exclusions (no configuration needed):**
